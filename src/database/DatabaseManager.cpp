@@ -587,7 +587,7 @@ Result<SnapshotRecord> DatabaseManager::getSnapshot(
 
     QSqlQuery query(database());
     query.prepare(
-        "SELECT id, name, status FROM snapshots WHERE id = ?"
+        "SELECT id, name, status, created_at FROM snapshots WHERE id = ?"
     );
     query.addBindValue(static_cast<qlonglong>(snapshotId));
 
@@ -605,6 +605,7 @@ Result<SnapshotRecord> DatabaseManager::getSnapshot(
     snapshot.id = query.value(0).toLongLong();
     snapshot.name = query.value(1).toString();
     snapshot.status = query.value(2).toString();
+    snapshot.createdAt = query.value(3).toString();
 
     if (snapshot.status != QStringLiteral("complete")) {
         return Result<SnapshotRecord>::failure(
@@ -613,6 +614,53 @@ Result<SnapshotRecord> DatabaseManager::getSnapshot(
     }
 
     return Result<SnapshotRecord>::success(snapshot);
+}
+
+Result<std::vector<SnapshotRecord>> DatabaseManager::getSnapshots() const
+{
+    if (!isOpen()) {
+        return Result<std::vector<SnapshotRecord>>::failure(
+            "Database is not open."
+        );
+    }
+
+    QSqlQuery query(database());
+
+    query.prepare(
+        "SELECT id, name, status, created_at "
+        "FROM snapshots "
+        "WHERE status = 'complete' "
+        "ORDER BY created_at DESC, id DESC"
+    );
+
+    if (!query.exec()) {
+        return Result<std::vector<SnapshotRecord>>::failure(
+            "Cannot retrieve snapshots: " + query.lastError().text()
+        );
+    }
+
+    std::vector<SnapshotRecord> snapshots;
+
+    while (query.next()) {
+        SnapshotRecord snapshot;
+
+        snapshot.id = query.value(0).toLongLong();
+        snapshot.name = query.value(1).toString();
+        snapshot.status = query.value(2).toString();
+        snapshot.createdAt = query.value(3).toString();
+
+        if (snapshot.id <= 0 || snapshot.createdAt.isEmpty()) {
+            return Result<std::vector<SnapshotRecord>>::failure(
+                "Database contains invalid snapshot metadata."
+            );
+        }
+
+        snapshots.push_back(snapshot);
+    }
+
+    return Result<std::vector<SnapshotRecord>>::success(
+        std::move(snapshots)
+    );
 }
 
 Result<std::vector<FileEntryRecord>> DatabaseManager::getSnapshotFiles(

@@ -4,6 +4,9 @@
 #include "database/DatabaseManager.h"
 #include "storage/ChunkStorage.h"
 #include "core/ChunkIndex.h"
+#include <QListWidget>
+#include <QListWidgetItem>
+#include <QDateTime>
 
 #include <QScrollArea>
 #include <QThread>
@@ -36,6 +39,9 @@ MainWindow::MainWindow(QWidget *parent)
       snapshotNameInput(nullptr),
       startBackupButton(nullptr),
       backupProgressBar(nullptr),
+      snapshotListWidget(nullptr),
+      snapshotFilesWidget(nullptr),
+      refreshSnapshotsButton(nullptr),
       backupThread(nullptr)
 {
     setupUi();
@@ -118,7 +124,7 @@ void MainWindow::setupUi()
 
     QVBoxLayout *contentLayout = new QVBoxLayout(content);
     contentLayout->setContentsMargins(32, 24, 32, 20);   // was 36, 30, 36, 26
-contentLayout->setSpacing(16);
+    contentLayout->setSpacing(16);
 
     // Header
     QHBoxLayout *headerLayout = new QHBoxLayout;
@@ -210,7 +216,7 @@ contentLayout->setSpacing(16);
 
     QVBoxLayout *selectionLayout = new QVBoxLayout(selectionCard);
     selectionLayout->setContentsMargins(22, 16, 22, 16);
-selectionLayout->setSpacing(10);
+    selectionLayout->setSpacing(10);
 
     QLabel *selectionHeading = new QLabel("Backup sources");
     selectionHeading->setObjectName("cardTitle");
@@ -251,6 +257,40 @@ selectionLayout->setSpacing(10);
 
     contentLayout->addWidget(selectionCard, 1);
 
+    // Snapshot History card
+    QFrame *historyCard = new QFrame;
+    historyCard->setObjectName("card");
+
+    QVBoxLayout *historyLayout = new QVBoxLayout(historyCard);
+
+    QLabel *historyTitle = new QLabel("Snapshot History");
+    historyTitle->setObjectName("cardTitle");
+
+    QLabel *historyDescription = new QLabel(
+        "View your previous backups and their contents."
+    );
+    historyDescription->setObjectName("cardDescription");
+
+    refreshSnapshotsButton = new QPushButton("Refresh History");
+
+    snapshotListWidget = new QListWidget;
+    snapshotListWidget->setMinimumHeight(140);
+
+    QLabel *contentsTitle = new QLabel("Snapshot Contents");
+    contentsTitle->setObjectName("cardTitle");
+
+    snapshotFilesWidget = new QListWidget;
+    snapshotFilesWidget->setMinimumHeight(140);
+
+    historyLayout->addWidget(historyTitle);
+    historyLayout->addWidget(historyDescription);
+    historyLayout->addWidget(refreshSnapshotsButton);
+    historyLayout->addWidget(snapshotListWidget);
+    historyLayout->addWidget(contentsTitle);
+    historyLayout->addWidget(snapshotFilesWidget);
+
+    contentLayout->addWidget(historyCard);
+
     // Scroll area: content is never squeezed when the window is short
     QScrollArea *scrollArea = new QScrollArea;
     scrollArea->setObjectName("contentScroll");
@@ -275,6 +315,26 @@ selectionLayout->setSpacing(10);
         this,
         &MainWindow::startBackup
     );
+
+    connect(
+        refreshSnapshotsButton,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::refreshSnapshotHistory
+    );
+
+    connect(
+        snapshotListWidget,
+        &QListWidget::currentItemChanged,
+        this,
+        [this](QListWidgetItem *current, QListWidgetItem *)
+        {
+            Q_UNUSED(current);
+            showSelectedSnapshotFiles();
+        }
+    );
+
+    refreshSnapshotHistory();
 
     statusBar()->showMessage("Ready");
 }
@@ -507,6 +567,149 @@ void MainWindow::setupStyles()
     )");
 }
 
+void MainWindow::refreshSnapshotHistory()
+{
+    snapshotListWidget->clear();
+    snapshotFilesWidget->clear();
+
+    DatabaseManager database(vaultSettings.vaultRoot());
+
+    Status openStatus = database.open();
+
+    if (!openStatus.isOk()) {
+        snapshotListWidget->addItem(
+            "Could not open backup database."
+        );
+
+        statusBar()->showMessage(openStatus.message());
+        return;
+    }
+
+    auto result = database.getSnapshots();
+
+    if (!result.isOk()) {
+        snapshotListWidget->addItem(
+            "Could not load snapshot history."
+        );
+
+        statusBar()->showMessage(result.message());
+        return;
+    }
+
+    const auto &snapshots = result.value();
+
+    if (snapshots.empty()) {
+        snapshotListWidget->addItem(
+            "No completed backups found."
+        );
+        return;
+    }
+
+    for (const auto &snapshot : snapshots) {
+        QString snapshotName = snapshot.name;
+
+        if (snapshotName.isEmpty()) {
+            snapshotName = QString("Snapshot #%1")
+                .arg(static_cast<qlonglong>(snapshot.id));
+        }
+
+        QDateTime dateTime = QDateTime::fromString(
+            snapshot.createdAt,
+            Qt::ISODateWithMs
+        );
+
+        if (!dateTime.isValid()) {
+            dateTime = QDateTime::fromString(
+                snapshot.createdAt,
+                Qt::ISODate
+            );
+        }
+
+        QString dateText = dateTime.isValid()
+            ? dateTime.toLocalTime().toString("dd MMM yyyy, hh:mm AP")
+            : snapshot.createdAt;
+
+        QString displayText = QString("%1\n%2")
+            .arg(snapshotName)
+            .arg(dateText);
+
+        QListWidgetItem *item = new QListWidgetItem(displayText);
+
+        item->setData(
+            Qt::UserRole,
+            QVariant::fromValue(static_cast<qlonglong>(snapshot.id))
+        );
+
+        snapshotListWidget->addItem(item);
+    }
+
+    statusBar()->showMessage(
+        QString("Loaded %1 completed backup(s).")
+            .arg(snapshots.size()),
+        5000
+    );
+}
+void MainWindow::showSelectedSnapshotFiles()
+{
+    snapshotFilesWidget->clear();
+
+    QListWidgetItem *selectedItem =
+        snapshotListWidget->currentItem();
+
+    if (selectedItem == nullptr) {
+        return;
+    }
+
+    const qlonglong snapshotId =
+        selectedItem->data(Qt::UserRole).toLongLong();
+
+    DatabaseManager database(vaultSettings.vaultRoot());
+
+    Status openStatus = database.open();
+
+    if (!openStatus.isOk()) {
+        snapshotFilesWidget->addItem(
+            "Could not open backup database."
+        );
+        return;
+    }
+
+    auto result = database.getSnapshotFiles(snapshotId);
+
+    if (!result.isOk()) {
+        snapshotFilesWidget->addItem(
+            "Could not load snapshot contents."
+        );
+
+        statusBar()->showMessage(result.message());
+        return;
+    }
+
+    const auto &entries = result.value();
+
+    if (entries.empty()) {
+        snapshotFilesWidget->addItem(
+            "This snapshot contains no files or folders."
+        );
+        return;
+    }
+
+    for (const auto &entry : entries) {
+        QString displayText;
+
+        if (entry.entryType == "directory") {
+            displayText = QString("[Folder] %1")
+                .arg(entry.relativePath);
+        } else {
+            displayText = QString("[File] %1  (%2 bytes)")
+                .arg(entry.relativePath)
+                .arg(static_cast<qulonglong>(entry.fileSize));
+        }
+
+        snapshotFilesWidget->addItem(displayText);
+    }
+}
+
 void MainWindow::updateVaultLocation()
 {
     const QString path = vaultSettings.vaultRoot();
@@ -536,26 +739,27 @@ void MainWindow::chooseVaultFolder()
         );
         return;
     }
+
     // Ask for confirmation before changing the vault location.
-if (selectedPath != vaultSettings.vaultRoot()) {
+    if (selectedPath != vaultSettings.vaultRoot()) {
 
-    QMessageBox::StandardButton reply = QMessageBox::question(
-        this,
-        "Change Vault Location?",
-        "Changing the vault location does not move your existing backup data.\n\n"
-        "Your current database and backup chunks will remain in:\n"
-        + vaultSettings.vaultRoot()
-        + "\n\nThe new location will be used as a separate vault. "
-          "Your existing snapshots will not automatically appear there.\n\n"
-          "Do you want to continue?",
-        QMessageBox::Yes | QMessageBox::No,
-        QMessageBox::No
-    );
+        QMessageBox::StandardButton reply = QMessageBox::question(
+            this,
+            "Change Vault Location?",
+            "Changing the vault location does not move your existing backup data.\n\n"
+            "Your current database and backup chunks will remain in:\n"
+            + vaultSettings.vaultRoot()
+            + "\n\nThe new location will be used as a separate vault. "
+              "Your existing snapshots will not automatically appear there.\n\n"
+              "Do you want to continue?",
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No
+        );
 
-    if (reply != QMessageBox::Yes) {
-        return;
+        if (reply != QMessageBox::Yes) {
+            return;
+        }
     }
-}
 
     if (!vaultSettings.setVaultRoot(selectedPath)) {
         QMessageBox::critical(
@@ -567,6 +771,7 @@ if (selectedPath != vaultSettings.vaultRoot()) {
     }
 
     updateVaultLocation();
+    refreshSnapshotHistory();
 
     statusBar()->showMessage(
         "Vault location updated successfully.",
@@ -756,6 +961,7 @@ void MainWindow::startBackup()
                     if (!guard) return;
 
                     guard->backupProgressBar->setValue(100);
+                    guard->refreshSnapshotHistory();
 
                     guard->statusBar()->showMessage(
                         "Backup completed successfully.",

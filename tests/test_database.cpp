@@ -1,4 +1,3 @@
-
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -210,6 +209,70 @@ int main(int argc, char *argv[])
             "VALUES ('2026-01-01T00:00:00Z', 'complete')"
         ),
         "insert snapshot"
+    );
+
+    check(
+        raw.run(
+            "INSERT INTO snapshots "
+            "(name, created_at, status) "
+            "VALUES ('Second backup', '2026-01-03T00:00:00Z', 'complete')"
+        ),
+        "insert second snapshot"
+    );
+
+    check(
+        raw.run(
+            "INSERT INTO snapshots "
+            "(name, created_at, status) "
+            "VALUES ('Incomplete backup', '2026-01-04T00:00:00Z', 'in_progress')"
+        ),
+        "insert incomplete snapshot"
+    );
+
+    // ---- snapshot history tests ----
+
+    auto snapshots = db.getSnapshots();
+
+    check(
+        snapshots.isOk(),
+        "getSnapshots succeeds"
+    );
+
+    if (snapshots.isOk()) {
+        check(
+            snapshots.value().size() == 2,
+            "getSnapshots returns only complete snapshots"
+        );
+
+        if (snapshots.value().size() == 2) {
+            check(
+                snapshots.value()[0].id == 2,
+                "newest snapshot appears first"
+            );
+
+            check(
+                snapshots.value()[0].name == "Second backup",
+                "snapshot name is retrieved"
+            );
+
+            check(
+                snapshots.value()[0].createdAt == "2026-01-03T00:00:00Z",
+                "snapshot creation date is retrieved"
+            );
+
+            check(
+                snapshots.value()[1].id == 1,
+                "older snapshot appears second"
+            );
+        }
+    }
+
+    auto firstSnapshot = db.getSnapshot(1);
+
+    check(
+        firstSnapshot.isOk() &&
+        firstSnapshot.value().createdAt == "2026-01-01T00:00:00Z",
+        "getSnapshot retrieves creation date"
     );
 
     check(
