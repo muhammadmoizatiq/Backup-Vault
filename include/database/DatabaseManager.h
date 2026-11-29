@@ -122,6 +122,22 @@ public:
     // without lowering the counters.
     Status removeFileChunks(std::int64_t fileId);
 
+    // Deletes one snapshot of ANY status: for each of its files it calls
+    // removeFileChunks() (lowering the counters), then deletes the snapshot
+    // row (its file rows go with it). Returns how many file/directory
+    // entries the snapshot had. Fails, and changes nothing, if the snapshot
+    // does not exist or any step fails (including a counter that would drop
+    // below zero). Chunk rows are NOT removed here; see removeUnreferencedChunks().
+    // Call it inside beginTransaction()/commit() together with
+    // removeUnreferencedChunks().
+    Result<std::uint64_t> deleteSnapshot(std::int64_t snapshotId);
+
+    // Deletes every chunk row whose ref_count is 0 AND that no file_chunks
+    // row links to, and returns the deleted rows so the caller can delete
+    // their files after the transaction commits. A chunk that is still
+    // linked is never returned, whatever its counter says.
+    Result<std::vector<ChunkRecord>> removeUnreferencedChunks();
+
 private:
     Status openConnection();
     Status createSchemaIfNeeded(QSqlDatabase &db);

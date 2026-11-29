@@ -877,6 +877,145 @@ Status DatabaseManager::removeFileChunks(std::int64_t fileId)
     return releaseSavepoint(db);
 }
 
+Result<std::uint64_t> DatabaseManager::deleteSnapshot(std::int64_t snapshotId)
+{
+    if (snapshotId <= 0)
+        return Result<std::uint64_t>::failure("Invalid snapshot ID.");
+
+    if (!isOpen())
+        return Result<std::uint64_t>::failure("Database is not open.");
+
+    QSqlDatabase db = database();
+
+    Status started = beginSavepoint(db);
+
+    if (!started.isOk())
+        return Result<std::uint64_t>::failure(started.message());
+
+    auto fail = [&db](const QString &message) {
+        rollbackSavepoint(db);
+        return Result<std::uint64_t>::failure(message);
+    };
+
+    QSqlQuery exists(db);
+    exists.prepare("SELECT 1 FROM snapshots WHERE id = ?");
+    exists.addBindValue(static_cast<qlonglong>(snapshotId));
+
+    if (!exists.exec())
+        return fail("Cannot look up snapshot: " + exists.lastError().text());
+
+    if (!exists.next())
+        return fail("Snapshot does not exist.");
+
+    exists.finish();
+
+    QSqlQuery list(db);
+    list.prepare("SELECT id FROM files WHERE snapshot_id = ?");
+    list.addBindValue(static_cast<qlonglong>(snapshotId));
+
+    if (!list.exec())
+        return fail("Cannot list snapshot entries: " + list.lastError().text());
+
+    std::vector<std::int64_t> fileIds;
+
+    while (list.next())
+        fileIds.push_back(list.value(0).toLongLong());
+
+    list.finish();
+
+    // Counters first: deleting the rows alone would cascade the links away
+    // without lowering them.
+    for (const std::int64_t fileId : fileIds) {
+        const Status removed = removeFileChunks(fileId);
+
+        if (!removed.isOk())
+            return fail(removed.message());
+    }
+
+    QSqlQuery remove(db);
+    remove.prepare("DELETE FROM snapshots WHERE id = ?");
+    remove.addBindValue(static_cast<qlonglong>(snapshotId));
+
+    if (!remove.exec())
+        return fail("Cannot delete snapshot: " + remove.lastError().text());
+
+    if (remove.numRowsAffected() != 1)
+        return fail("Snapshot row was not deleted.");
+
+    remove.finish();
+
+    const Status released = releaseSavepoint(db);
+
+    if (!released.isOk())
+        return Result<std::uint64_t>::failure(released.message());
+
+    return Result<std::uint64_t>::success(static_cast<std::uint64_t>(fileIds.size()));
+}
+
+Result<std::vector<ChunkRecord>> DatabaseManager::removeUnreferencedChunks()
+{
+    if (!isOpen())
+        return Result<std::vector<ChunkRecord>>::failure("Database is not open.");
+
+    QSqlDatabase db = database();
+
+    Status started = beginSavepoint(db);
+
+    if (!started.isOk())
+        return Result<std::vector<ChunkRecord>>::failure(started.message());
+
+    auto fail = [&db](const QString &message) {
+        rollbackSavepoint(db);
+        return Result<std::vector<ChunkRecord>>::failure(message);
+    };
+
+    // Unused = counter is 0 AND no link row exists. Both must agree, so a
+    // damaged counter can never cause a used chunk to be deleted.
+    const QString condition =
+        "ref_count = 0 AND NOT EXISTS "
+        "(SELECT 1 FROM file_chunks WHERE file_chunks.chunk_hash = chunks.hash)";
+
+    QSqlQuery select(db);
+
+    if (!select.exec(
+            "SELECT hash, original_size, stored_size, storage_path, ref_count, created_at "
+            "FROM chunks WHERE " + condition + " ORDER BY hash")) {
+        return fail("Cannot list unused chunks: " + select.lastError().text());
+    }
+
+    std::vector<ChunkRecord> records;
+
+    while (select.next()) {
+        ChunkRecord record;
+        record.hash = select.value(0).toString();
+        record.originalSize = select.value(1).toULongLong();
+        record.storedSize = select.value(2).toULongLong();
+        record.storagePath = select.value(3).toString();
+        record.refCount = select.value(4).toLongLong();
+        record.createdAt = select.value(5).toString();
+        records.push_back(std::move(record));
+    }
+
+    select.finish();
+
+    QSqlQuery remove(db);
+
+    if (!remove.exec("DELETE FROM chunks WHERE " + condition))
+        return fail("Cannot delete unused chunks: " + remove.lastError().text());
+
+    if (static_cast<std::size_t>(remove.numRowsAffected()) != records.size())
+        return fail("Unused chunk count changed during deletion.");
+
+    remove.finish();
+
+    const Status released = releaseSavepoint(db);
+
+    if (!released.isOk())
+        return Result<std::vector<ChunkRecord>>::failure(released.message());
+
+    return Result<std::vector<ChunkRecord>>::success(std::move(records));
+}
+
 Result<std::int64_t> DatabaseManager::createSnapshot(
     const QString &name,
     bool hasProfileId,
