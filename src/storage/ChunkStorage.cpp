@@ -5,6 +5,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QStringList>
+
+#include <algorithm>
 
 #include "compression/Huffman.h"
 
@@ -242,6 +245,58 @@ Result<Bytes> ChunkStorage::load(const QString &hashHex) const
 
     Bytes raw(rawData.begin(), rawData.end());
     return Result<Bytes>::success(raw);
+}
+
+Result<std::uint64_t> ChunkStorage::remove(const QString &hashHex) const
+{
+    if (!isValidHash(hashHex))
+        return Result<std::uint64_t>::failure("Invalid chunk hash (need 64 lowercase hex characters).");
+
+    if (!chunksDirectoryIsSafe(chunksDir()))
+        return Result<std::uint64_t>::failure("Chunks path must be a real directory, not a symbolic link or non-directory.");
+
+    const QString path = chunkFilePath(hashHex);
+    const QFileInfo info(path);
+
+    // Check the link first: a dangling link reports exists() == false.
+    if (info.isSymLink())
+        return Result<std::uint64_t>::failure("Chunk file is a symbolic link and was not deleted: " + hashHex);
+    if (!info.exists())
+        return Result<std::uint64_t>::success(0);
+    if (!info.isFile())
+        return Result<std::uint64_t>::failure("Chunk path is not a regular file and was not deleted: " + hashHex);
+
+    const std::uint64_t size = static_cast<std::uint64_t>(info.size());
+
+    QFile file(path);
+    if (!file.remove())
+        return Result<std::uint64_t>::failure("Cannot delete chunk file: " + file.errorString());
+
+    return Result<std::uint64_t>::success(size);
+}
+
+Result<std::vector<QString>> ChunkStorage::listStoredHashes() const
+{
+    const QString directory = chunksDir();
+
+    if (!chunksDirectoryIsSafe(directory))
+        return Result<std::vector<QString>>::failure("Chunks path must be a real directory, not a symbolic link or non-directory.");
+
+    std::vector<QString> hashes;
+
+    if (!QFileInfo::exists(directory))
+        return Result<std::vector<QString>>::success(std::move(hashes));
+
+    const QStringList names =
+        QDir(directory).entryList(QDir::Files | QDir::NoSymLinks | QDir::NoDotAndDotDot, QDir::Name);
+
+    for (const QString &name : names) {
+        if (isValidHash(name))
+            hashes.push_back(name);
+    }
+
+    std::sort(hashes.begin(), hashes.end());
+    return Result<std::vector<QString>>::success(std::move(hashes));
 }
 
 }  // namespace bv

@@ -2,6 +2,9 @@
 
 #include <QString>
 
+#include <cstdint>
+#include <vector>
+
 #include "common/Result.h"
 #include "common/Types.h"
 
@@ -15,8 +18,8 @@ struct StoredChunk {
 
 // Saves and loads chunk files under <vaultRoot>/chunks/.
 // File name = 64-char lowercase hex SHA-256 of the raw chunk bytes.
-// Format: see docs/ChunkFormat.md. Deleting chunks is NOT done here
-// (BV-13 owns that, after the reference count reaches zero).
+// Format: see docs/ChunkFormat.md. remove() only deletes a file; deciding
+// WHEN a chunk may go (reference count zero, committed) is SnapshotDeleter's job (BV-13).
 class ChunkStorage {
 public:
     explicit ChunkStorage(const QString &vaultRoot);
@@ -31,6 +34,18 @@ public:
 
     // True if a file for this hash exists (does not check that it is valid).
     bool exists(const QString &hashHex) const;
+
+    // Deletes one chunk file and returns the bytes it occupied.
+    // A file that is already gone is not an error (returns 0), so deletion
+    // can be repeated. Fails, deleting nothing, for a malformed hash, an
+    // unsafe chunks folder, a symbolic link, or anything that is not a
+    // regular file (a link is never followed and never removed).
+    Result<std::uint64_t> remove(const QString &hashHex) const;
+
+    // Hashes of the regular files in chunks/ whose names are exactly 64
+    // lowercase hex characters, sorted. Other names, folders and symbolic
+    // links are ignored. A missing chunks/ folder gives an empty list.
+    Result<std::vector<QString>> listStoredHashes() const;
 
 private:
     QString chunkFilePath(const QString &hashHex) const;
