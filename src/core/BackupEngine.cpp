@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QLockFile>
+#include <QSet>
 #include <QStringList>
 
 #include <algorithm>
@@ -512,6 +513,9 @@ Result<BackupSummary> BackupEngine::createBackup(
         ++totalFiles;
     }
 
+    // Discard any cache state left by previous external operations.
+    m_index.clear();
+
     Status transaction = m_database.beginTransaction();
     if (!transaction.isOk())
         return Result<BackupSummary>::failure(transaction.message());
@@ -536,6 +540,10 @@ Result<BackupSummary> BackupEngine::createBackup(
     BackupProgress currentProgress;
     currentProgress.totalFiles = totalFiles;
     currentProgress.totalBytes = totalBytes;
+
+    // Tracks unique chunks whose database metadata has been validated
+    // during this backup transaction.
+    QSet<QString> recordedChunks;
 
     for (const SourceEntry &entry : entries) {
         currentProgress.currentPath = entry.path.isEmpty()
@@ -609,17 +617,56 @@ Result<BackupSummary> BackupEngine::createBackup(
                 const char *data = reinterpret_cast<const char *>(chunk.data());
                 fileHasher.addData(QByteArrayView(data, static_cast<qsizetype>(chunk.size())));
 
-                const QString hashHex =
-                    ChunkIndex::toHex(ChunkIndex::hashBytes(chunk));
+                const ChunkHash chunkHash = ChunkIndex::hashBytes(chunk);
+                const QString hashHex = ChunkIndex::toHex(chunkHash);
+
+                // Always validate the physical chunk. This also repairs a
+                // corrupted existing chunk before the snapshot references it.
                 auto stored = m_storage.store(hashHex, chunk);
                 if (!stored.isOk())
                     return Status::failure(stored.message());
 
-                Status recorded = m_database.addChunk(
-                    hashHex, static_cast<std::uint64_t>(chunk.size()), stored.value()
-                );
-                if (!recorded.isOk())
-                    return recorded;
+                if (recordedChunks.contains(hashHex)) {
+                    // This hash has already been checked against SQLite
+                    // during this transaction. Verify the cached metadata.
+                    auto cached = m_index.find(chunkHash);
+                    if (!cached.isOk())
+                        return Status::failure(cached.message());
+
+                    const ChunkRecord &record = cached.value();
+
+                    if (record.hash != hashHex ||
+                        record.originalSize != static_cast<std::uint64_t>(chunk.size()) ||
+                        record.storedSize != stored.value().storedSize ||
+                        record.storagePath != stored.value().storagePath) {
+                        return Status::failure(
+                            "Cached chunk metadata does not match validated storage: " +
+                            hashHex
+                        );
+                    }
+                } else {
+                    // SQLite remains authoritative for the first occurrence
+                    // of each unique chunk in this backup.
+                    Status recorded = m_database.addChunk(
+                        hashHex,
+                        static_cast<std::uint64_t>(chunk.size()),
+                        stored.value()
+                    );
+
+                    if (!recorded.isOk())
+                        return recorded;
+
+                    // Load the authoritative database record into the index.
+                    auto databaseRecord = m_database.getChunk(hashHex);
+                    if (!databaseRecord.isOk())
+                        return Status::failure(databaseRecord.message());
+
+                    Status indexed = m_index.insert(databaseRecord.value());
+                    if (!indexed.isOk())
+                        return indexed;
+
+                    recordedChunks.insert(hashHex);
+                }
 
                 chunkHashes.push_back(hashHex);
                 ++summary.chunksProcessed;

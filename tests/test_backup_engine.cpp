@@ -773,6 +773,174 @@ void testRollbackPreservesPreviouslyReferencedChunks()
           "Rollback preserves the physical chunk used by the first snapshot");
 }
 
+void testIncrementalBackupsReuseChunksAndRepairStorage()
+{
+    QTemporaryDir temp;
+
+    if (!temp.isValid()) {
+        check(false, "Incremental backup temporary directory");
+        return;
+    }
+
+    const QString source = temp.filePath("source");
+    const QString vault = temp.filePath("vault");
+
+    if (!makeDirectory(source)) {
+        check(false, "Create incremental backup source");
+        return;
+    }
+
+    const QByteArray chunkA(static_cast<int>(kChunkSize), 'A');
+    const QByteArray chunkB(static_cast<int>(kChunkSize), 'B');
+    const QByteArray chunkC(static_cast<int>(kChunkSize), 'C');
+
+    const QString filePath = source + "/data.bin";
+
+    if (!writeFile(filePath, chunkA + chunkB)) {
+        check(false, "Create initial incremental backup file");
+        return;
+    }
+
+    DatabaseManager database(vault);
+
+    if (!database.open().isOk()) {
+        check(false, "Open incremental backup database");
+        return;
+    }
+
+    ChunkStorage storage(vault);
+    ChunkIndex index(database);
+    BackupEngine engine(vault, database, storage, index);
+
+    const QString dbPath = database.databasePath();
+    const QString hashA = hashOf(chunkA);
+    const QString hashB = hashOf(chunkB);
+    const QString hashC = hashOf(chunkC);
+
+    auto backup = [&](const QString &name) {
+        BackupRequest request;
+        request.sourcePath = source;
+        request.snapshotName = name;
+        return engine.createBackup(request);
+    };
+
+    // First backup: store two unique chunks.
+    auto first = backup("Incremental snapshot 1");
+
+    check(first.isOk(), "Create initial incremental snapshot");
+
+    if (!first.isOk()) {
+        std::cout << first.message().toStdString() << '\n';
+        return;
+    }
+
+    check(scalar(dbPath, "SELECT COUNT(*) FROM chunks").toInt() == 2,
+          "Initial backup stores two unique chunks");
+
+    // Second backup: identical content must reuse existing chunks.
+    auto second = backup("Incremental snapshot 2");
+
+    check(second.isOk(), "Create unchanged second snapshot");
+
+    if (!second.isOk()) {
+        std::cout << second.message().toStdString() << '\n';
+        return;
+    }
+
+    check(scalar(dbPath, "SELECT COUNT(*) FROM snapshots").toInt() == 2,
+          "Both snapshots are persisted");
+
+    check(scalar(dbPath, "SELECT COUNT(*) FROM chunks").toInt() == 2,
+          "Unchanged backup creates no duplicate chunk records");
+
+    check(scalar(dbPath, "SELECT COUNT(*) FROM file_chunks").toInt() == 4,
+          "Both snapshots retain their chunk associations");
+
+    check(scalar(
+              dbPath,
+              "SELECT ref_count FROM chunks WHERE hash = '" + hashA + "'"
+          ).toInt() == 2,
+          "Reused first chunk has correct reference count");
+
+    check(scalar(
+              dbPath,
+              "SELECT ref_count FROM chunks WHERE hash = '" + hashB + "'"
+          ).toInt() == 2,
+          "Reused second chunk has correct reference count");
+
+    // Third backup: retain A and replace B with C.
+    if (!writeFile(filePath, chunkA + chunkC)) {
+        check(false, "Modify source for incremental backup");
+        return;
+    }
+
+    auto third = backup("Incremental snapshot 3");
+
+    check(third.isOk(), "Create snapshot after modifying source");
+
+    if (!third.isOk()) {
+        std::cout << third.message().toStdString() << '\n';
+        return;
+    }
+
+    check(scalar(dbPath, "SELECT COUNT(*) FROM chunks").toInt() == 3,
+          "Modified backup stores only one additional unique chunk");
+
+    check(scalar(dbPath, "SELECT COUNT(*) FROM file_chunks").toInt() == 6,
+          "Modified backup preserves all snapshot chunk associations");
+
+    check(scalar(
+              dbPath,
+              "SELECT ref_count FROM chunks WHERE hash = '" + hashA + "'"
+          ).toInt() == 3,
+          "Unchanged chunk is shared across all three snapshots");
+
+    check(scalar(
+              dbPath,
+              "SELECT ref_count FROM chunks WHERE hash = '" + hashB + "'"
+          ).toInt() == 2,
+          "Replaced chunk retains its earlier references");
+
+    check(scalar(
+              dbPath,
+              "SELECT ref_count FROM chunks WHERE hash = '" + hashC + "'"
+          ).toInt() == 1,
+          "New chunk receives its correct reference count");
+
+    // Damage a previously stored chunk. The next backup must repair it.
+    if (!writeFile(vault + "/chunks/" + hashA, QByteArray("corrupt chunk"))) {
+        check(false, "Corrupt existing chunk for repair test");
+        return;
+    }
+
+    auto fourth = backup("Incremental snapshot 4");
+
+    check(fourth.isOk(), "Backup succeeds after detecting a corrupt chunk");
+
+    if (!fourth.isOk()) {
+        std::cout << fourth.message().toStdString() << '\n';
+        return;
+    }
+
+    Bytes expectedA(chunkA.begin(), chunkA.end());
+    auto repaired = storage.load(hashA);
+
+    check(repaired.isOk() && repaired.value() == expectedA,
+          "Corrupt physical chunk is repaired with original content");
+
+    check(scalar(dbPath, "SELECT COUNT(*) FROM chunks").toInt() == 3,
+          "Chunk repair does not create duplicate metadata");
+
+    check(scalar(dbPath, "SELECT COUNT(*) FROM file_chunks").toInt() == 8,
+          "Repaired chunk remains linked in every snapshot");
+
+    check(scalar(
+              dbPath,
+              "SELECT ref_count FROM chunks WHERE hash = '" + hashA + "'"
+          ).toInt() == 4,
+          "Reference count remains correct after physical repair");
+}
+
 } // namespace
 
 int main(int argc, char *argv[])
@@ -789,6 +957,7 @@ int main(int argc, char *argv[])
     testMultipleSourceCollisionsRejected();
     testEngineRejectsCrossThreadUse();
     testRollbackPreservesPreviouslyReferencedChunks();
+    testIncrementalBackupsReuseChunksAndRepairStorage();
 
     std::cout << "\n========== BACKUP ENGINE TEST SUMMARY ==========\n";
     std::cout << "Passed: " << passed << '\n';
@@ -796,4 +965,5 @@ int main(int argc, char *argv[])
     std::cout << "=================================================\n";
 
     return failed == 0 ? 0 : 1;
+
 }
