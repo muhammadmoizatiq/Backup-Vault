@@ -1,4 +1,3 @@
-
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
@@ -11,6 +10,7 @@ class QPushButton;
 class QLineEdit;
 class QProgressBar;
 class QThread;
+class QListWidget;
 
 namespace bv {
 
@@ -30,6 +30,9 @@ private:
     void setupStyles();
     void updateVaultLocation();
 
+    void refreshSnapshotHistory();
+    void showSelectedSnapshotFiles();
+
     VaultSettings vaultSettings;
 
     QLabel *vaultPathLabel;
@@ -40,6 +43,11 @@ private:
     QLineEdit *snapshotNameInput;
     QPushButton *startBackupButton;
     QProgressBar *backupProgressBar;
+
+    // Snapshot history
+    QListWidget *snapshotListWidget;
+    QListWidget *snapshotFilesWidget;
+    QPushButton *refreshSnapshotsButton;
 
     // Background backup thread
     QThread *backupThread;
