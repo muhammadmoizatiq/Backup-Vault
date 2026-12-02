@@ -5,6 +5,7 @@
 #include "storage/SnapshotDeleter.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -505,6 +506,53 @@ void testCannotRunCases()
     check(deleter.deleteSnapshot(fx.snap1).isOk(), "Delete works once the lock is released");
 }
 
+void testLockIsNotStolenByAge()
+{
+    Fixture fx;
+    if (!fx.ok) { check(false, "Create vault for lock-age test"); return; }
+
+    // Another operation (backup/restore) holds the lock for a long time:
+    // age the lock file to two minutes ago. A time-based expiry would let
+    // the deleter take it over; the shared policy (stale time 0) must not.
+    QLockFile other(fx.vault + "/backupvault.lock");
+    other.setStaleLockTime(0);
+    check(other.tryLock(0), "Take the vault lock as a long-running operation");
+
+    QFile lockFile(fx.vault + "/backupvault.lock");
+    const bool aged = lockFile.open(QIODevice::ReadWrite) &&
+        lockFile.setFileTime(QDateTime::currentDateTime().addSecs(-120), QFileDevice::FileModificationTime);
+    lockFile.close();
+    check(aged, "Make the lock file look two minutes old");
+
+    auto deleted = fx.deleteSnapshot(fx.snap1);
+    check(!deleted.isOk() && deleted.message().contains("locked"), "Delete refuses an old lock held by a live process");
+    auto cleaned = fx.cleanUp();
+    check(!cleaned.isOk() && cleaned.message().contains("locked"), "Cleanup refuses an old lock held by a live process");
+    check(fx.snapshotExists(fx.snap1) && fx.chunkFileCount() == 6, "Nothing was deleted while the lock was held");
+
+    other.unlock();
+    check(fx.deleteSnapshot(fx.snap1).isOk(), "Delete works after the lock is released");
+}
+
+void testBackupAndCleanupDoNotOverlap()
+{
+    Fixture fx;
+    if (!fx.ok) { check(false, "Create vault for overlap test"); return; }
+
+    // Garbage collection holds the vault lock: a backup must be refused.
+    // (Held through a QLockFile so the test is deterministic.)
+    {
+        QLockFile gc(fx.vault + "/backupvault.lock");
+        gc.setStaleLockTime(0);
+        check(gc.tryLock(0), "Garbage collection holds the vault lock");
+        check(fx.backup(fx.src1, "during gc") == 0, "Backup is refused while the vault is locked");
+    }
+
+    // And the reverse: while a backup/restore holds the lock, cleanup is refused
+    // (covered by testCannotRunCases and testLockIsNotStolenByAge).
+    check(fx.backup(fx.src1, "after gc") > 0, "Backup works once the lock is released");
+}
+
 void testChunkStorageRemoveAndList()
 {
     QTemporaryDir temp;
@@ -569,6 +617,8 @@ int main(int argc, char *argv[])
     testChunkStillInUseIsNeverDeleted();
     testDeleteThenBackupAgain();
     testCannotRunCases();
+    testLockIsNotStolenByAge();
+    testBackupAndCleanupDoNotOverlap();
     testChunkStorageRemoveAndList();
 
     std::cout << "\nPassed: " << passed << "  Failed: " << failed << '\n';

@@ -206,7 +206,9 @@ Result<VerifySummary> IntegrityVerifier::verifySnapshot(std::int64_t snapshotId)
     // Same lock file as BackupEngine and RestoreEngine: a backup must not
     // be adding chunks while we read them.
     QLockFile lock(QDir(vaultInfo.canonicalFilePath()).filePath("backupvault.lock"));
-    lock.setStaleLockTime(30000);
+    // No time-based expiry: a long backup/restore must never lose the lock.
+    // Qt still detects a lock whose owner process is gone.
+    lock.setStaleLockTime(0);
 
     if (!lock.tryLock(0)) {
         return Result<VerifySummary>::failure("The vault is locked by another operation.");

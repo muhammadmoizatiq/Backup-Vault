@@ -208,7 +208,9 @@ Result<BackupSummary> BackupEngine::createBackup(
 
     const QString lockPath = QDir(vaultCanonical).filePath("backupvault.lock");
     QLockFile lock(lockPath);
-    lock.setStaleLockTime(30000);
+    // No time-based expiry: a long backup/restore must never lose the lock.
+    // Qt still detects a lock whose owner process is gone.
+    lock.setStaleLockTime(0);
     if (!lock.tryLock(0)) {
         return Result<BackupSummary>::failure(
             "The vault is locked by another operation."
