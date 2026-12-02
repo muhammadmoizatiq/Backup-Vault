@@ -76,7 +76,9 @@ Result<DeleteSummary> SnapshotDeleter::deleteSnapshot(std::int64_t snapshotId)
         return Result<DeleteSummary>::failure(lockPath.message());
 
     QLockFile lock(lockPath.value());
-    lock.setStaleLockTime(30000);
+    // Same policy as BackupEngine and RestoreEngine: no time-based expiry, so a
+    // long operation never loses the lock. Qt still detects a dead owner process.
+    lock.setStaleLockTime(0);
 
     if (!lock.tryLock(0))
         return Result<DeleteSummary>::failure("The vault is locked by another operation.");
@@ -143,7 +145,9 @@ Result<CleanupSummary> SnapshotDeleter::cleanUpUnusedChunks()
         return Result<CleanupSummary>::failure(lockPath.message());
 
     QLockFile lock(lockPath.value());
-    lock.setStaleLockTime(30000);
+    // Same policy as BackupEngine and RestoreEngine: no time-based expiry, so a
+    // long operation never loses the lock. Qt still detects a dead owner process.
+    lock.setStaleLockTime(0);
 
     if (!lock.tryLock(0))
         return Result<CleanupSummary>::failure("The vault is locked by another operation.");

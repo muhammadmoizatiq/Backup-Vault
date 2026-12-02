@@ -3,6 +3,7 @@
 #include "storage/IntegrityVerifier.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -546,6 +547,32 @@ void testVerificationDoesNotChangeTheVault()
           "Verification does not change database reference counts");
 }
 
+void testLockIsNotStolenByAge()
+{
+    Fixture fx;
+    if (!fx.ok) { check(false, "Create vault for lock-age test"); return; }
+
+    // A long-running backup/restore holds the lock. Age the lock file to two
+    // minutes ago: a time-based expiry would let the verifier take it over;
+    // the shared policy (stale time 0) must not.
+    QLockFile other(fx.vault + "/backupvault.lock");
+    other.setStaleLockTime(0);
+    check(other.tryLock(0), "Take the vault lock as a long-running operation");
+
+    QFile lockFile(fx.vault + "/backupvault.lock");
+    const bool aged = lockFile.open(QIODevice::ReadWrite) &&
+        lockFile.setFileTime(QDateTime::currentDateTime().addSecs(-120), QFileDevice::FileModificationTime);
+    lockFile.close();
+    check(aged, "Make the lock file look two minutes old");
+
+    auto result = fx.verify();
+    check(!result.isOk() && result.message().contains("locked"),
+          "Verify refuses an old lock held by a live process");
+
+    other.unlock();
+    check(fx.verify().isOk(), "Verify works after the lock is released");
+}
+
 }  // namespace
 
 int main(int argc, char *argv[])
@@ -564,6 +591,7 @@ int main(int argc, char *argv[])
     testProblemListIsLimited();
     testCannotRunCases();
     testVerificationDoesNotChangeTheVault();
+    testLockIsNotStolenByAge();
 
     std::cout << "\nPassed: " << passed << "  Failed: " << failed << '\n';
     return failed == 0 ? 0 : 1;
