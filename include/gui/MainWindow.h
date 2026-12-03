@@ -11,6 +11,7 @@ class QLineEdit;
 class QProgressBar;
 class QThread;
 class QListWidget;
+class QStackedWidget;
 
 namespace bv {
 
@@ -38,16 +39,25 @@ private:
     QLabel *vaultPathLabel;
     QPushButton *chooseVaultButton;
 
-    // Backup integration
-    FileSelectionWidget *fileSelectionWidget;
-    QLineEdit *snapshotNameInput;
-    QPushButton *startBackupButton;
-    QProgressBar *backupProgressBar;
+  // Backup integration
+FileSelectionWidget *fileSelectionWidget;
+QLineEdit *snapshotNameInput;
+QPushButton *startBackupButton;
+QProgressBar *backupProgressBar;
+
+QLabel *backupStatusLabel;
+QLabel *backupCurrentFileLabel;
+QLabel *backupFilesLabel;
+QLabel *backupBytesLabel;
 
     // Snapshot history
     QListWidget *snapshotListWidget;
     QListWidget *snapshotFilesWidget;
     QPushButton *refreshSnapshotsButton;
+    // Page navigation
+QStackedWidget *pageStack;
+QPushButton *dashboardButton;
+QPushButton *backupsButton;
 
     // Background backup thread
     QThread *backupThread;
