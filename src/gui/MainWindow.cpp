@@ -7,8 +7,11 @@
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QDateTime>
+#include <QTimer>
+#include <QStyle>
 
 #include <QScrollArea>
+#include <QStackedWidget>
 #include <QThread>
 #include <QMetaObject>
 
@@ -38,10 +41,17 @@ MainWindow::MainWindow(QWidget *parent)
       fileSelectionWidget(nullptr),
       snapshotNameInput(nullptr),
       startBackupButton(nullptr),
-      backupProgressBar(nullptr),
-      snapshotListWidget(nullptr),
+backupProgressBar(nullptr),
+backupStatusLabel(nullptr),
+backupCurrentFileLabel(nullptr),
+backupFilesLabel(nullptr),
+backupBytesLabel(nullptr),
+            snapshotListWidget(nullptr),
       snapshotFilesWidget(nullptr),
       refreshSnapshotsButton(nullptr),
+      pageStack(nullptr),
+      dashboardButton(nullptr),
+      backupsButton(nullptr),
       backupThread(nullptr)
 {
     setupUi();
@@ -95,13 +105,15 @@ void MainWindow::setupUi()
     navigationLabel->setObjectName("sectionLabel");
     sidebarLayout->addWidget(navigationLabel);
 
-    QLabel *dashboardLabel = new QLabel("▣   Dashboard");
-    dashboardLabel->setObjectName("activeNavigation");
-    sidebarLayout->addWidget(dashboardLabel);
+    dashboardButton = new QPushButton("Dashboard");
+dashboardButton->setObjectName("activeNavigation");
+dashboardButton->setCursor(Qt::PointingHandCursor);
+sidebarLayout->addWidget(dashboardButton);
 
-    QLabel *backupLabel = new QLabel("▤   Backups");
-    backupLabel->setObjectName("navigationLabel");
-    sidebarLayout->addWidget(backupLabel);
+backupsButton = new QPushButton("Backups");
+backupsButton->setObjectName("navigationLabel");
+backupsButton->setCursor(Qt::PointingHandCursor);
+sidebarLayout->addWidget(backupsButton);
 
     QLabel *restoreLabel = new QLabel("↻   Restore");
     restoreLabel->setObjectName("navigationLabel");
@@ -254,6 +266,21 @@ void MainWindow::setupUi()
     backupProgressBar->setTextVisible(true);
 
     selectionLayout->addWidget(backupProgressBar);
+    // Backup progress information
+backupStatusLabel = new QLabel("Status: Ready");
+backupCurrentFileLabel = new QLabel("Current file: None");
+backupFilesLabel = new QLabel("Files: 0 / 0");
+backupBytesLabel = new QLabel("Data: 0 B / 0 B");
+
+backupStatusLabel->setObjectName("cardDescription");
+backupCurrentFileLabel->setObjectName("cardDescription");
+backupFilesLabel->setObjectName("cardDescription");
+backupBytesLabel->setObjectName("cardDescription");
+
+selectionLayout->addWidget(backupStatusLabel);
+selectionLayout->addWidget(backupCurrentFileLabel);
+selectionLayout->addWidget(backupFilesLabel);
+selectionLayout->addWidget(backupBytesLabel);
 
     contentLayout->addWidget(selectionCard, 1);
 
@@ -289,7 +316,37 @@ void MainWindow::setupUi()
     historyLayout->addWidget(contentsTitle);
     historyLayout->addWidget(snapshotFilesWidget);
 
-    contentLayout->addWidget(historyCard);
+    // ---------------- Backups page ----------------
+
+QWidget *backupsPage = new QWidget;
+backupsPage->setObjectName("content");
+
+QVBoxLayout *backupsLayout = new QVBoxLayout(backupsPage);
+backupsLayout->setContentsMargins(32, 24, 32, 20);
+backupsLayout->setSpacing(16);
+
+// Page heading
+QLabel *backupsTitle = new QLabel("Backups");
+backupsTitle->setObjectName("pageTitle");
+
+QLabel *backupsSubtitle = new QLabel(
+    "Browse your previous backups and explore their contents."
+);
+backupsSubtitle->setObjectName("pageSubtitle");
+
+backupsLayout->addWidget(backupsTitle);
+backupsLayout->addWidget(backupsSubtitle);
+
+// Move the existing history card to this page
+backupsLayout->addWidget(historyCard);
+backupsLayout->addStretch();
+
+// Create page navigation container
+pageStack = new QStackedWidget;
+pageStack->addWidget(content);
+pageStack->addWidget(backupsPage);
+
+pageStack->setCurrentWidget(content);
 
     // Scroll area: content is never squeezed when the window is short
     QScrollArea *scrollArea = new QScrollArea;
@@ -297,7 +354,7 @@ void MainWindow::setupUi()
     scrollArea->setWidgetResizable(true);
     scrollArea->setFrameShape(QFrame::NoFrame);
     scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scrollArea->setWidget(content);
+    scrollArea->setWidget(pageStack);
 
     windowLayout->addWidget(sidebar);
     windowLayout->addWidget(scrollArea, 1);
@@ -322,6 +379,48 @@ void MainWindow::setupUi()
         this,
         &MainWindow::refreshSnapshotHistory
     );
+
+    // Dashboard navigation
+connect(
+    dashboardButton,
+    &QPushButton::clicked,
+    this,
+    [this]()
+    {
+        pageStack->setCurrentIndex(0);
+
+        dashboardButton->setObjectName("activeNavigation");
+        backupsButton->setObjectName("navigationLabel");
+
+        dashboardButton->style()->unpolish(dashboardButton);
+        dashboardButton->style()->polish(dashboardButton);
+
+        backupsButton->style()->unpolish(backupsButton);
+        backupsButton->style()->polish(backupsButton);
+    }
+);
+
+// Backups navigation
+connect(
+    backupsButton,
+    &QPushButton::clicked,
+    this,
+    [this]()
+    {
+        pageStack->setCurrentIndex(1);
+
+        dashboardButton->setObjectName("navigationLabel");
+        backupsButton->setObjectName("activeNavigation");
+
+        dashboardButton->style()->unpolish(dashboardButton);
+        dashboardButton->style()->polish(dashboardButton);
+
+        backupsButton->style()->unpolish(backupsButton);
+        backupsButton->style()->polish(backupsButton);
+
+        refreshSnapshotHistory();
+    }
+);
 
     connect(
         snapshotListWidget,
@@ -379,7 +478,7 @@ void MainWindow::setupStyles()
             font-weight: 700;
         }
 
-        QLabel#activeNavigation {
+        QPushButton#activeNavigation {
             background-color: #29466B;
             color: #FFFFFF;
             padding: 12px;
@@ -388,12 +487,18 @@ void MainWindow::setupStyles()
             font-weight: 600;
         }
 
-        QLabel#navigationLabel {
+        QPushButton#navigationLabel,
+QLabel#navigationLabel {
             color: #B6C4D6;
             padding: 11px;
             font-size: 13px;
         }
 
+        QPushButton#navigationLabel:hover {
+    background-color: #29466B;
+    color: #FFFFFF;
+    border-radius: 7px;
+}
         QLabel#versionLabel {
             color: #8295AF;
             font-size: 10px;
@@ -814,11 +919,16 @@ void MainWindow::startBackup()
         );
         return;
     }
-
     // Prepare GUI.
-    startBackupButton->setEnabled(false);
-    backupProgressBar->setValue(0);
-    statusBar()->showMessage("Backup started...");
+startBackupButton->setEnabled(false);
+backupProgressBar->setValue(0);
+
+backupStatusLabel->setText("Status: Running");
+backupCurrentFileLabel->setText("Current file: Preparing...");
+backupFilesLabel->setText("Files: 0 / 0");
+backupBytesLabel->setText("Data: 0 / 0 bytes");
+
+statusBar()->showMessage("Backup started...");
 
     QPointer<MainWindow> guard(this);
 
@@ -839,6 +949,9 @@ void MainWindow::startBackup()
                     [guard, errorMessage]()
                     {
                         if (!guard) return;
+
+                        guard->backupStatusLabel->setText("Status: Failed");
+guard->backupCurrentFileLabel->setText("Current file: None");
 
                         QMessageBox::critical(
                             guard.data(),
@@ -873,46 +986,78 @@ void MainWindow::startBackup()
             // Start backup.
             auto result = engine.createBackup(
                 request,
-                [guard](const BackupProgress &progress)
-                {
-                    int percentage = 0;
 
-                    if (progress.totalBytes > 0) {
-                        percentage = static_cast<int>(
-                            (static_cast<double>(progress.bytesProcessed) /
-                             static_cast<double>(progress.totalBytes)) * 100.0
-                        );
-                    }
-                    else if (progress.totalFiles > 0) {
-                        percentage = static_cast<int>(
-                            (static_cast<double>(progress.filesCompleted) /
-                             static_cast<double>(progress.totalFiles)) * 100.0
-                        );
-                    }
+[guard](const BackupProgress &progress)
+{
+    int percentage = 0;
 
-                    percentage = std::clamp(percentage, 0, 100);
+    if (progress.totalBytes > 0) {
+        percentage = static_cast<int>(
+            (static_cast<double>(progress.bytesProcessed) /
+             static_cast<double>(progress.totalBytes)) * 100.0
+        );
+    }
+    else if (progress.totalFiles > 0) {
+        percentage = static_cast<int>(
+            (static_cast<double>(progress.filesCompleted) /
+             static_cast<double>(progress.totalFiles)) * 100.0
+        );
+    }
 
-                    const QString currentPath = progress.currentPath;
+    percentage = std::clamp(percentage, 0, 100);
 
-                    if (!guard) return;
+    const QString currentPath = progress.currentPath;
+    const qulonglong filesCompleted =
+        static_cast<qulonglong>(progress.filesCompleted);
+    const qulonglong totalFiles =
+        static_cast<qulonglong>(progress.totalFiles);
+    const qulonglong bytesProcessed =
+        static_cast<qulonglong>(progress.bytesProcessed);
+    const qulonglong totalBytes =
+        static_cast<qulonglong>(progress.totalBytes);
 
-                    QMetaObject::invokeMethod(
-                        guard.data(),
-                        [guard, percentage, currentPath]()
-                        {
-                            if (!guard) return;
+    if (!guard) return;
 
-                            guard->backupProgressBar->setValue(percentage);
+    QMetaObject::invokeMethod(
+        guard.data(),
+        [guard, percentage, currentPath,
+         filesCompleted, totalFiles,
+         bytesProcessed, totalBytes]()
+        {
+            if (!guard) return;
 
-                            guard->statusBar()->showMessage(
-                                currentPath.isEmpty()
-                                    ? "Backing up..."
-                                    : "Backing up: " + currentPath
-                            );
-                        },
-                        Qt::QueuedConnection
-                    );
-                }
+            guard->backupProgressBar->setValue(percentage);
+
+            guard->backupStatusLabel->setText("Status: Running");
+
+            guard->backupCurrentFileLabel->setText(
+                currentPath.isEmpty()
+                    ? "Current file: Preparing..."
+                    : "Current file: " + currentPath
+            );
+
+            guard->backupFilesLabel->setText(
+                QString("Files: %1 / %2")
+                    .arg(filesCompleted)
+                    .arg(totalFiles)
+            );
+
+            guard->backupBytesLabel->setText(
+                QString("Data: %1 / %2 bytes")
+                    .arg(bytesProcessed)
+                    .arg(totalBytes)
+            );
+
+            guard->statusBar()->showMessage(
+                currentPath.isEmpty()
+                    ? "Backing up..."
+                    : "Backing up: " + currentPath
+            );
+        },
+        Qt::QueuedConnection
+    );
+}
+
             );
 
             // Handle backup failure.
@@ -925,6 +1070,8 @@ void MainWindow::startBackup()
                     {
                         if (!guard) return;
 
+                        guard->backupStatusLabel->setText("Status: Failed");
+guard->backupCurrentFileLabel->setText("Current file: None");
                         QMessageBox::critical(
                             guard.data(),
                             "Backup Failed",
@@ -956,17 +1103,32 @@ void MainWindow::startBackup()
 
             QMetaObject::invokeMethod(
                 guard.data(),
-                [guard, successMessage]()
+                [guard, successMessage, selectedPaths]()
                 {
                     if (!guard) return;
 
-                    guard->backupProgressBar->setValue(100);
-                    guard->refreshSnapshotHistory();
+                   guard->backupProgressBar->setValue(100);
 
-                    guard->statusBar()->showMessage(
-                        "Backup completed successfully.",
-                        5000
-                    );
+guard->backupStatusLabel->setText("Status: Completed");
+guard->backupCurrentFileLabel->setText("Current file: None");
+
+// Mark successfully backed-up files and folders.
+guard->fileSelectionWidget->markPathsBackedUp(selectedPaths);
+
+guard->refreshSnapshotHistory();
+
+// Reset progress bar after 3 seconds.
+QTimer::singleShot(3000, guard.data(), [guard]()
+{
+    if (!guard) return;
+
+    guard->backupProgressBar->setValue(0);
+});
+
+guard->statusBar()->showMessage(
+    "Backup completed successfully.",
+    5000
+);
 
                     QMessageBox::information(
                         guard.data(),

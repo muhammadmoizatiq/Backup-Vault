@@ -17,7 +17,7 @@ public:
     explicit FileSelectionWidget(QWidget *parent = nullptr);
 
     QStringList selectedPaths() const;
-
+ void markPathsBackedUp(const QStringList &backedUpPaths);
 signals:
     void pathsChanged();
 
