@@ -1,3 +1,4 @@
+#include <QDebug>
 #include <QPointer>
 #include <algorithm>
 #include "core/BackupEngine.h"
@@ -682,24 +683,24 @@ void MainWindow::refreshSnapshotHistory()
     Status openStatus = database.open();
 
     if (!openStatus.isOk()) {
-        snapshotListWidget->addItem(
-            "Could not open backup database."
-        );
+    qWarning() << "Could not open backup database while refreshing snapshot history:"
+               << openStatus.message();
 
-        statusBar()->showMessage(openStatus.message());
-        return;
-    }
+    snapshotListWidget->addItem("Could not open backup database.");
+    statusBar()->showMessage(openStatus.message());
+    return;
+}
 
     auto result = database.getSnapshots();
 
     if (!result.isOk()) {
-        snapshotListWidget->addItem(
-            "Could not load snapshot history."
-        );
+    qWarning() << "Could not load snapshot history:"
+               << result.message();
 
-        statusBar()->showMessage(result.message());
-        return;
-    }
+    snapshotListWidget->addItem("Could not load snapshot history.");
+    statusBar()->showMessage(result.message());
+    return;
+}
 
     const auto &snapshots = result.value();
 
@@ -773,22 +774,25 @@ void MainWindow::showSelectedSnapshotFiles()
     Status openStatus = database.open();
 
     if (!openStatus.isOk()) {
-        snapshotFilesWidget->addItem(
-            "Could not open backup database."
-        );
-        return;
-    }
+    qWarning() << "Could not open backup database while loading snapshot files:"
+               << openStatus.message();
+
+    QMessageBox::warning(this, "Database Error",
+                         "Could not open backup database.");
+    return;
+}
 
     auto result = database.getSnapshotFiles(snapshotId);
 
-    if (!result.isOk()) {
-        snapshotFilesWidget->addItem(
-            "Could not load snapshot contents."
-        );
+   if (!result.isOk()) {
+    qWarning() << "Could not load snapshot contents:"
+               << result.status().message();
 
-        statusBar()->showMessage(result.message());
-        return;
-    }
+    QMessageBox::warning(this, "Database Error",
+                         "Could not load snapshot contents.");
+    statusBar()->showMessage(result.message());
+    return;
+}
 
     const auto &entries = result.value();
 
@@ -836,14 +840,17 @@ void MainWindow::chooseVaultFolder()
 
     const QFileInfo directoryInfo(selectedPath);
 
-    if (!directoryInfo.isDir() || !directoryInfo.isWritable()) {
-        QMessageBox::warning(
-            this,
-            "Invalid Vault Location",
-            "Please select an existing writable directory."
-        );
-        return;
-    }
+   if (!directoryInfo.isDir() || !directoryInfo.isWritable()) {
+    qWarning() << "Selected vault folder is invalid or not writable:"
+               << selectedPath;
+
+    QMessageBox::warning(
+        this,
+        "Invalid Vault Location",
+        "Please select an existing writable directory."
+    );
+    return;
+}
 
     // Ask for confirmation before changing the vault location.
     if (selectedPath != vaultSettings.vaultRoot()) {
@@ -867,13 +874,16 @@ void MainWindow::chooseVaultFolder()
     }
 
     if (!vaultSettings.setVaultRoot(selectedPath)) {
-        QMessageBox::critical(
-            this,
-            "Settings Error",
-            "Could not save the vault location."
-        );
-        return;
-    }
+    qCritical() << "Could not save the vault location:"
+                << selectedPath;
+
+    QMessageBox::critical(
+        this,
+        "Settings Error",
+        "Could not save the vault location."
+    );
+    return;
+}
 
     updateVaultLocation();
     refreshSnapshotHistory();
@@ -919,6 +929,9 @@ void MainWindow::startBackup()
         );
         return;
     }
+    qInfo() << "User started backup. Snapshot:" << snapshotName
+        << "Sources:" << selectedPaths.size()
+        << "Vault:" << vaultRoot;
     // Prepare GUI.
 startBackupButton->setEnabled(false);
 backupProgressBar->setValue(0);
@@ -943,6 +956,8 @@ statusBar()->showMessage("Backup started...");
 
             if (!openStatus.isOk()) {
                 const QString errorMessage = openStatus.message();
+                qCritical() << "Backup worker could not open database:"
+            << errorMessage;
 
                 QMetaObject::invokeMethod(
                     guard.data(),
@@ -1063,6 +1078,7 @@ guard->backupCurrentFileLabel->setText("Current file: None");
             // Handle backup failure.
             if (!result.isOk()) {
                 const QString errorMessage = result.message();
+                qCritical() << "Backup operation failed:" << errorMessage;
 
                 QMetaObject::invokeMethod(
                     guard.data(),

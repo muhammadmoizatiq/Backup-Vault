@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include <cstdint>
@@ -5,7 +6,6 @@
 #include <vector>
 
 #include <QString>
-#include <QStringList>
 #include <QThread>
 
 #include "common/Result.h"
@@ -17,14 +17,8 @@
 namespace bv {
 
 struct BackupRequest {
-    // Legacy single-folder input. Used when sourcePaths is empty.
-    // The folder's contents are stored at the snapshot root.
     QString sourcePath;
-
-    // Multiple file/folder selections. Each selected item is stored under
-    // its own base name at the snapshot root. Name collisions are rejected.
     QStringList sourcePaths;
-
     QString snapshotName;
 };
 
@@ -47,8 +41,6 @@ struct BackupSummary {
     std::vector<QString> warnings;
 };
 
-// Construct this object and all referenced dependencies inside the worker
-// thread that will execute createBackup(). The engine is thread-affine.
 class BackupEngine {
 public:
     BackupEngine(
@@ -58,8 +50,6 @@ public:
         ChunkIndex &index
     );
 
-    // Callback runs synchronously on the worker thread. GUI callers must
-    // forward updates to widgets through a queued signal/connection.
     Result<BackupSummary> createBackup(
         const BackupRequest &request,
         const BackupProgressCallback &progress = {}
@@ -67,7 +57,7 @@ public:
 
 private:
     QString m_vaultRoot;
-    QThread *m_ownerThread = nullptr;
+    QThread *m_ownerThread;
     DatabaseManager &m_database;
     ChunkStorage &m_storage;
     ChunkIndex &m_index;

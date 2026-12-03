@@ -1,7 +1,9 @@
 #include "core/FileScanner.h"
 
+#include <QDebug>
 #include <QDir>
 #include <QFileInfo>
+
 
 namespace bv {
 
@@ -75,15 +77,44 @@ Result<FileNode> FileScanner::scan(const QString &rootPath)
 {
     m_warnings.clear();
 
-    QFileInfo rootInfo(rootPath);
-    if (!rootInfo.exists())
-        return Result<FileNode>::failure(QString("Folder does not exist: ") + rootPath);
-    if (!rootInfo.isDir())
-        return Result<FileNode>::failure(QString("Not a folder: ") + rootPath);
-    if (!rootInfo.isReadable())
-        return Result<FileNode>::failure(QString("Cannot read folder: ") + rootPath);
+    qInfo() << "Starting file scan:" << rootPath;
 
-    return Result<FileNode>::success(buildDirectoryNode(rootInfo));
+    QFileInfo rootInfo(rootPath);
+
+    if (!rootInfo.exists()) {
+        qWarning() << "Scan failed. Folder does not exist:" << rootPath;
+
+        return Result<FileNode>::failure(
+            QString("Folder does not exist: ") + rootPath
+        );
+    }
+
+    if (!rootInfo.isDir()) {
+        qWarning() << "Scan failed. Path is not a folder:" << rootPath;
+
+        return Result<FileNode>::failure(
+            QString("Not a folder: ") + rootPath
+        );
+    }
+
+    if (!rootInfo.isReadable()) {
+        qWarning() << "Scan failed. Cannot read folder:" << rootPath;
+
+        return Result<FileNode>::failure(
+            QString("Cannot read folder: ") + rootPath
+        );
+    }
+
+    FileNode root = buildDirectoryNode(rootInfo);
+
+    for (const QString &warning : m_warnings)
+        qWarning() << "File scan warning:" << warning;
+
+    qInfo() << "File scan completed:"
+            << rootPath
+            << "| Warnings:" << m_warnings.size();
+
+    return Result<FileNode>::success(root);
 }
 
 // Recursive step: build one folder node, then build a child node for each
@@ -91,32 +122,55 @@ Result<FileNode> FileScanner::scan(const QString &rootPath)
 FileNode FileScanner::buildDirectoryNode(const QFileInfo &dirInfo)
 {
     const QString path = dirInfo.absoluteFilePath();
+
     QString name = dirInfo.fileName();
+
     if (name.isEmpty())
-        name = path;  // a drive root such as "E:/" has no file name
+        name = path;
 
     FileNode node(name, path, true);
 
     if (!dirInfo.isReadable()) {
-        m_warnings.push_back(QString("Cannot read folder, left empty: ") + path);
+        const QString warning =
+            QString("Cannot read folder, left empty: ") + path;
+
+        m_warnings.push_back(warning);
+        qWarning() << warning;
+
         return node;
     }
 
     // Name order, folders first, so results are the same on every run.
     const QFileInfoList entries = QDir(path).entryInfoList(
         QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System,
-        QDir::Name | QDir::DirsFirst);
+        QDir::Name | QDir::DirsFirst
+    );
 
     for (const QFileInfo &entry : entries) {
         if (entry.isSymLink()) {
-            m_warnings.push_back(QString("Skipped symbolic link: ") + entry.absoluteFilePath());
+            const QString warning =
+                QString("Skipped symbolic link: ") +
+                entry.absoluteFilePath();
+
+            m_warnings.push_back(warning);
+            qWarning() << warning;
+
             continue;
         }
-        if (entry.isDir())
+
+        if (entry.isDir()) {
             node.addChild(buildDirectoryNode(entry));
-        else
-            node.addChild(FileNode(entry.fileName(), entry.absoluteFilePath(), false));
+        } else {
+            node.addChild(
+                FileNode(
+                    entry.fileName(),
+                    entry.absoluteFilePath(),
+                    false
+                )
+            );
+        }
     }
+
     return node;
 }
 
