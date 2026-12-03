@@ -1,6 +1,7 @@
 #include "storage/ChunkStorage.h"
 
 #include <QCryptographicHash>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -144,24 +145,39 @@ Result<StoredChunk> ChunkStorage::store(const QString &hashHex, const Bytes &raw
     appendUint32(fileData, static_cast<std::uint32_t>(payload.size()));
     fileData.append(payload);
 
-    if (!QDir().mkpath(directory))
-        return Result<StoredChunk>::failure("Cannot create chunks folder: " + directory);
+    if (!QDir().mkpath(directory)) {
+    qWarning() << "Cannot create chunks folder:" << directory;
+    return Result<StoredChunk>::failure("Cannot create chunks folder: " + directory);
+}
 
-    // Recheck after directory creation before opening the final path.
-    if (!chunksDirectoryIsSafe(directory))
-        return Result<StoredChunk>::failure("Chunks path must not be a symbolic link.");
-    const QFileInfo finalInfo(path);
-    if (finalInfo.isSymLink() || (finalInfo.exists() && !finalInfo.isFile()))
-        return Result<StoredChunk>::failure("Chunk path is not a safe regular file: " + hashHex);
+// Recheck after directory creation before opening the final path.
+if (!chunksDirectoryIsSafe(directory))
+    return Result<StoredChunk>::failure("Chunks path must not be a symbolic link.");
 
-    // QSaveFile writes to a temporary file and publishes it on commit.
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))
-        return Result<StoredChunk>::failure("Cannot open chunk file for writing: " + file.errorString());
-    if (file.write(fileData) != fileData.size())
-        return Result<StoredChunk>::failure("Cannot write chunk file: " + file.errorString());
-    if (!file.commit())
-        return Result<StoredChunk>::failure("Cannot finish chunk file: " + file.errorString());
+const QFileInfo finalInfo(path);
+if (finalInfo.isSymLink() || (finalInfo.exists() && !finalInfo.isFile()))
+    return Result<StoredChunk>::failure("Chunk path is not a safe regular file: " + hashHex);
+
+// QSaveFile writes to a temporary file and publishes it on commit.
+QSaveFile file(path);
+
+if (!file.open(QIODevice::WriteOnly)) {
+    qWarning() << "Cannot open chunk file for writing:"
+               << path << file.errorString();
+    return Result<StoredChunk>::failure("Cannot open chunk file for writing: " + file.errorString());
+}
+
+if (file.write(fileData) != fileData.size()) {
+    qWarning() << "Cannot write chunk file:"
+               << path << file.errorString();
+    return Result<StoredChunk>::failure("Cannot write chunk file: " + file.errorString());
+}
+
+if (!file.commit()) {
+    qWarning() << "Cannot finish chunk file:"
+               << path << file.errorString();
+    return Result<StoredChunk>::failure("Cannot finish chunk file: " + file.errorString());
+}
 
     info.storedSize = static_cast<std::uint64_t>(fileData.size());
     return Result<StoredChunk>::success(info);
@@ -190,14 +206,21 @@ Result<Bytes> ChunkStorage::load(const QString &hashHex) const
         return Result<Bytes>::failure("Chunk file exceeds the maximum raw stored size.");
 
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return Result<Bytes>::failure("Cannot open chunk file: " + file.errorString());
+if (!file.open(QIODevice::ReadOnly)) {
+    qWarning() << "Cannot open chunk file for reading:"
+               << path << file.errorString();
+    return Result<Bytes>::failure("Cannot open chunk file: " + file.errorString());
+}
 
-    // Read at most one byte beyond the raw-format maximum. This bounds
-    // allocation even if the file changes after the QFileInfo size check.
-    QByteArray fileData = file.read(kMaxRawStoredChunkSize + 1);
-    if (file.error() != QFileDevice::NoError)
-        return Result<Bytes>::failure("Cannot read chunk file: " + file.errorString());
+// Read at most one byte beyond the raw-format maximum. This bounds
+// allocation even if the file changes after the QFileInfo size check.
+QByteArray fileData = file.read(kMaxRawStoredChunkSize + 1);
+
+if (file.error() != QFileDevice::NoError) {
+    qWarning() << "Cannot read chunk file:"
+               << path << file.errorString();
+    return Result<Bytes>::failure("Cannot read chunk file: " + file.errorString());
+}
     if (fileData.size() > kMaxRawStoredChunkSize || !file.atEnd())
         return Result<Bytes>::failure("Chunk file exceeds the maximum raw stored size.");
 
@@ -256,7 +279,8 @@ Result<std::uint64_t> ChunkStorage::remove(const QString &hashHex) const
         return Result<std::uint64_t>::failure("Chunks path must be a real directory, not a symbolic link or non-directory.");
 
     const QString path = chunkFilePath(hashHex);
-    const QFileInfo info(path);
+    QFileInfo info(path);
+info.refresh();
 
     // Check the link first: a dangling link reports exists() == false.
     if (info.isSymLink())
@@ -266,11 +290,14 @@ Result<std::uint64_t> ChunkStorage::remove(const QString &hashHex) const
     if (!info.isFile())
         return Result<std::uint64_t>::failure("Chunk path is not a regular file and was not deleted: " + hashHex);
 
-    const std::uint64_t size = static_cast<std::uint64_t>(info.size());
+      const std::uint64_t size = static_cast<std::uint64_t>(info.size());
 
     QFile file(path);
-    if (!file.remove())
+    if (!file.remove()) {
+        qWarning() << "Cannot delete chunk file:"
+                   << path << file.errorString();
         return Result<std::uint64_t>::failure("Cannot delete chunk file: " + file.errorString());
+    }
 
     return Result<std::uint64_t>::success(size);
 }
@@ -291,9 +318,15 @@ Result<std::vector<QString>> ChunkStorage::listStoredHashes() const
         QDir(directory).entryList(QDir::Files | QDir::NoSymLinks | QDir::NoDotAndDotDot, QDir::Name);
 
     for (const QString &name : names) {
-        if (isValidHash(name))
-            hashes.push_back(name);
-    }
+    QFileInfo info(QDir(directory).filePath(name));
+    info.refresh();
+
+    if (info.isSymLink() || !info.isFile())
+        continue;
+
+    if (isValidHash(name))
+        hashes.push_back(name);
+}
 
     std::sort(hashes.begin(), hashes.end());
     return Result<std::vector<QString>>::success(std::move(hashes));

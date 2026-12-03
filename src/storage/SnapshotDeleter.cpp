@@ -1,5 +1,6 @@
 #include "storage/SnapshotDeleter.h"
 
+#include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 #include <QLockFile>
@@ -22,10 +23,14 @@ void deleteChunkFiles(
     for (const QString &hash : hashes) {
         const auto removed = storage.remove(hash);
 
-        if (!removed.isOk()) {
-            warnings.push_back(
+                if (!removed.isOk()) {
+            const QString warning =
                 QStringLiteral("Chunk file %1 was not deleted: %2")
-                    .arg(hash, removed.message()));
+                    .arg(hash, removed.message());
+
+            warnings.push_back(warning);
+            qWarning() << warning;
+
             continue;
         }
 
@@ -62,13 +67,21 @@ Result<QString> SnapshotDeleter::lockFilePath() const
 
 Result<DeleteSummary> SnapshotDeleter::deleteSnapshot(std::int64_t snapshotId)
 {
-    if (!m_database.isOpen()) {
+        qInfo() << "Starting snapshot deletion. Snapshot ID:" << snapshotId;
+        if (!m_database.isOpen()) {
+        qWarning() << "Snapshot deletion failed: database is not open.";
+
         return Result<DeleteSummary>::failure(
             "Database must be open before deleting a snapshot.");
     }
 
-    if (snapshotId <= 0)
-        return Result<DeleteSummary>::failure("Snapshot ID must be positive.");
+        if (snapshotId <= 0) {
+        qWarning() << "Snapshot deletion failed: invalid snapshot ID:"
+                   << snapshotId;
+
+        return Result<DeleteSummary>::failure(
+            "Snapshot ID must be positive.");
+    }
 
     const auto lockPath = lockFilePath();
 
@@ -80,19 +93,32 @@ Result<DeleteSummary> SnapshotDeleter::deleteSnapshot(std::int64_t snapshotId)
     // long operation never loses the lock. Qt still detects a dead owner process.
     lock.setStaleLockTime(0);
 
-    if (!lock.tryLock(0))
-        return Result<DeleteSummary>::failure("The vault is locked by another operation.");
+        if (!lock.tryLock(0)) {
+        qWarning() << "Snapshot deletion could not acquire vault lock:"
+                   << lock.error();
+
+        return Result<DeleteSummary>::failure(
+            "The vault is locked by another operation.");
+    }
 
     // Step 1: all database changes, together or not at all.
     Status started = m_database.beginTransaction();
 
-    if (!started.isOk())
-        return Result<DeleteSummary>::failure(started.message());
+        if (!started.isOk()) {
+        qWarning() << "Snapshot deletion could not start database transaction:"
+                   << started.message();
 
-    auto failAndRollback = [this](const QString &message) {
+        return Result<DeleteSummary>::failure(started.message());
+    }
+        auto failAndRollback = [this](const QString &message) {
+        qWarning() << "Snapshot deletion failed:" << message;
+
         const Status rolledBack = m_database.rollback();
 
         if (!rolledBack.isOk()) {
+            qCritical() << "Snapshot deletion rollback also failed:"
+                        << rolledBack.message();
+
             return Result<DeleteSummary>::failure(
                 message + " Database rollback also failed: " + rolledBack.message());
         }
@@ -129,12 +155,21 @@ Result<DeleteSummary> SnapshotDeleter::deleteSnapshot(std::int64_t snapshotId)
     deleteChunkFiles(m_storage, hashes, summary.chunksDeleted, summary.bytesFreed,
                      summary.warnings);
 
+        qInfo() << "Snapshot deletion completed."
+            << "| Snapshot ID:" << summary.snapshotId
+            << "| Entries removed:" << summary.entriesRemoved
+            << "| Chunks deleted:" << summary.chunksDeleted
+            << "| Bytes freed:" << summary.bytesFreed
+            << "| Warnings:" << summary.warnings.size();
+
     return Result<DeleteSummary>::success(std::move(summary));
 }
-
 Result<CleanupSummary> SnapshotDeleter::cleanUpUnusedChunks()
 {
-    if (!m_database.isOpen()) {
+        qInfo() << "Starting unused chunk cleanup.";
+        if (!m_database.isOpen()) {
+        qWarning() << "Chunk cleanup failed: database is not open.";
+
         return Result<CleanupSummary>::failure(
             "Database must be open before cleaning up chunks.");
     }
@@ -149,8 +184,13 @@ Result<CleanupSummary> SnapshotDeleter::cleanUpUnusedChunks()
     // long operation never loses the lock. Qt still detects a dead owner process.
     lock.setStaleLockTime(0);
 
-    if (!lock.tryLock(0))
-        return Result<CleanupSummary>::failure("The vault is locked by another operation.");
+        if (!lock.tryLock(0)) {
+        qWarning() << "Chunk cleanup could not acquire vault lock:"
+                   << lock.error();
+
+        return Result<CleanupSummary>::failure(
+            "The vault is locked by another operation.");
+    }
 
     CleanupSummary summary;
 
@@ -158,22 +198,57 @@ Result<CleanupSummary> SnapshotDeleter::cleanUpUnusedChunks()
     // then the files.
     Status started = m_database.beginTransaction();
 
-    if (!started.isOk())
+        if (!started.isOk()) {
+        qWarning() << "Chunk cleanup could not start database transaction:"
+                   << started.message();
+
         return Result<CleanupSummary>::failure(started.message());
+    }
 
     const auto unused = m_database.removeUnreferencedChunks();
 
-    if (!unused.isOk()) {
-        m_database.rollback();
-        return Result<CleanupSummary>::failure(unused.message());
+        if (!unused.isOk()) {
+        qWarning() << "Chunk cleanup failed while removing unreferenced database records:"
+                   << unused.message();
+
+        const Status rolledBack = m_database.rollback();
+
+        if (!rolledBack.isOk()) {
+            qCritical() << "Chunk cleanup rollback failed:"
+                        << rolledBack.message();
+        }
+
+        return Result<CleanupSummary>::failure(
+            rolledBack.isOk()
+                ? unused.message()
+                : unused.message() +
+                      " Database rollback also failed: " +
+                      rolledBack.message());
     }
 
-    const Status committed = m_database.commit();
+        const Status committed = m_database.commit();
 
     if (!committed.isOk()) {
-        m_database.rollback();
+        qCritical() << "Chunk cleanup commit failed:"
+                    << committed.message();
+
+        const Status rolledBack = m_database.rollback();
+
+        if (!rolledBack.isOk()) {
+            qCritical() << "Chunk cleanup rollback after commit failure also failed:"
+                        << rolledBack.message();
+        }
+
+        const QString errorMessage =
+            "Chunk cleanup could not be committed: " +
+            committed.message();
+
         return Result<CleanupSummary>::failure(
-            "Chunk cleanup could not be committed: " + committed.message());
+            rolledBack.isOk()
+                ? errorMessage
+                : errorMessage +
+                      " Database rollback also failed: " +
+                      rolledBack.message());
     }
 
     std::vector<QString> unusedHashes;
@@ -189,16 +264,25 @@ Result<CleanupSummary> SnapshotDeleter::cleanUpUnusedChunks()
     // that, using the database.
     const auto stored = m_storage.listStoredHashes();
 
-    if (!stored.isOk())
+        if (!stored.isOk()) {
+        qWarning() << "Chunk cleanup could not list stored chunk files:"
+                   << stored.message();
+
         return Result<CleanupSummary>::failure(stored.message());
+    }
 
     std::vector<QString> orphanHashes;
 
     for (const QString &hash : stored.value()) {
         const auto known = m_database.chunkExists(hash);
 
-        if (!known.isOk())
+                if (!known.isOk()) {
+            qWarning() << "Chunk cleanup could not check database record for:"
+                       << hash
+                       << known.message();
+
             return Result<CleanupSummary>::failure(known.message());
+        }
 
         if (!known.value())
             orphanHashes.push_back(hash);
@@ -206,6 +290,11 @@ Result<CleanupSummary> SnapshotDeleter::cleanUpUnusedChunks()
 
     deleteChunkFiles(m_storage, orphanHashes, summary.chunksDeleted, summary.bytesFreed,
                      summary.warnings);
+
+        qInfo() << "Unused chunk cleanup completed."
+            << "| Chunks deleted:" << summary.chunksDeleted
+            << "| Bytes freed:" << summary.bytesFreed
+            << "| Warnings:" << summary.warnings.size();
 
     return Result<CleanupSummary>::success(std::move(summary));
 }

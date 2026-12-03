@@ -11,6 +11,9 @@
 #include <QLockFile>
 #include <QSet>
 #include <QStringList>
+#include <QDateTime>
+#include <QDebug>
+
 
 #include <algorithm>
 #include <limits>
@@ -149,6 +152,9 @@ Result<BackupSummary> BackupEngine::createBackup(
     const BackupProgressCallback &progress
 )
 {
+    qInfo() << "Starting backup. Snapshot:" << request.snapshotName
+        << "Selected sources:" << request.sourcePaths.size()
+        + (request.sourcePath.trimmed().isEmpty() ? 0 : 1);
     if (QThread::currentThread() != m_ownerThread) {
         return Result<BackupSummary>::failure(
             "BackupEngine must be used on the thread where it was constructed. "
@@ -523,16 +529,23 @@ Result<BackupSummary> BackupEngine::createBackup(
         return Result<BackupSummary>::failure(transaction.message());
 
     auto failBackup = [&](const QString &message) {
-        const Status rollbackStatus = m_database.rollback();
-        m_index.clear();
-        if (!rollbackStatus.isOk()) {
-            return Result<BackupSummary>::failure(
-                message + " Database rollback also failed: " +
-                rollbackStatus.message()
-            );
-        }
-        return Result<BackupSummary>::failure(message);
-    };
+    qWarning() << "Backup failed:" << message;
+
+    const Status rollbackStatus = m_database.rollback();
+    m_index.clear();
+
+    if (!rollbackStatus.isOk()) {
+        qCritical() << "Database rollback failed:"
+                    << rollbackStatus.message();
+
+        return Result<BackupSummary>::failure(
+            message + " Database rollback also failed: " +
+            rollbackStatus.message()
+        );
+    }
+
+    return Result<BackupSummary>::failure(message);
+};
 
     auto snapshotResult = m_database.createSnapshot(request.snapshotName.trimmed());
     if (!snapshotResult.isOk())
@@ -726,19 +739,37 @@ Result<BackupSummary> BackupEngine::createBackup(
     }
 
     Status committed = m_database.commit();
-    if (!committed.isOk()) {
-        const Status rollbackStatus = m_database.rollback();
-        m_index.clear();
-        QString message =
-            "Backup transaction could not be committed: " + committed.message();
-        if (!rollbackStatus.isOk())
-            message += " Database rollback also failed: " + rollbackStatus.message();
-        return Result<BackupSummary>::failure(message);
+if (!committed.isOk()) {
+    qCritical() << "Backup database commit failed:"
+                << committed.message();
+
+    const Status rollbackStatus = m_database.rollback();
+    m_index.clear();
+
+    QString message =
+        "Backup transaction could not be committed: " + committed.message();
+
+    if (!rollbackStatus.isOk()) {
+        qCritical() << "Database rollback also failed:"
+                    << rollbackStatus.message();
+
+        message += " Database rollback also failed: " + rollbackStatus.message();
     }
 
+    return Result<BackupSummary>::failure(message);
+}
+
     m_index.clear();
-    reportProgress(progress, currentProgress);
-    return Result<BackupSummary>::success(std::move(summary));
+reportProgress(progress, currentProgress);
+
+qInfo() << "Backup completed."
+        << "Snapshot ID:" << summary.snapshotId
+        << "Files:" << summary.filesBackedUp
+        << "Directories:" << summary.directoriesBackedUp
+        << "Chunks:" << summary.chunksProcessed
+        << "Bytes:" << summary.originalBytes;
+
+return Result<BackupSummary>::success(std::move(summary));
 }
 
 } // namespace bv

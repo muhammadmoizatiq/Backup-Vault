@@ -1,6 +1,6 @@
 
 #include "core/RestoreEngine.h"
-
+#include <QDebug>
 #include <QByteArray>
 #include <QCryptographicHash>
 #include <QDir>
@@ -10,6 +10,9 @@
 #include <QSaveFile>
 #include <QStringList>
 #include <QTemporaryDir>
+#include <QByteArray>
+#include <QCryptographicHash>
+#include <QDir>
 
 #include <limits>
 #include <unordered_map>
@@ -400,6 +403,9 @@ RestoreEngine::RestoreEngine(
 Result<RestoreSummary> RestoreEngine::restore(
     const RestoreRequest &request)
 {
+    qInfo() << "Starting restore. Snapshot ID:"
+        << request.snapshotId
+        << "| Destination:" << request.destinationPath;
     if (!m_database.isOpen()) {
         return Result<RestoreSummary>::failure(
             "Database must be open before restoring a snapshot.");
@@ -542,6 +548,7 @@ Result<RestoreSummary> RestoreEngine::restore(
     const QString stagingPath = staging.path();
 
     auto failRestore = [&](const QString &message) {
+        qWarning() << "Restore failed:" << message;
         QDir cleanup(stagingPath);
 
         if (!cleanup.removeRecursively()) {
@@ -645,7 +652,12 @@ Result<RestoreSummary> RestoreEngine::restore(
     // The staging directory has been renamed; prevent its destructor from
     // attempting to remove the old temporary path (which no longer exists).
     staging.setAutoRemove(false);
-
+qInfo() << "Restore completed."
+        << "| Snapshot ID:" << summary.snapshotId
+        << "| Files:" << summary.filesRestored
+        << "| Directories:" << summary.directoriesRestored
+        << "| Chunks:" << summary.chunksRead
+        << "| Bytes:" << summary.bytesRestored;
     return Result<RestoreSummary>::success(std::move(summary));
 }
 
