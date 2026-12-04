@@ -8,6 +8,7 @@
 class QLabel;
 class QPushButton;
 class QLineEdit;
+class QComboBox;
 class QProgressBar;
 class QThread;
 class QListWidget;
@@ -34,6 +35,7 @@ private:
     void updateVaultLocation();
 
     void refreshSnapshotHistory();
+    void applySnapshotFilters();
     void showSelectedSnapshotFiles();
 
     VaultSettings vaultSettings;
@@ -57,6 +59,9 @@ QLabel *backupBytesLabel;
     QListWidget *snapshotListWidget;
     QListWidget *snapshotFilesWidget;
     QPushButton *refreshSnapshotsButton;
+    QLineEdit *snapshotSearchInput;
+    QComboBox *snapshotDateFilter;
+    QPushButton *clearSnapshotFiltersButton;
     // Page navigation
 QStackedWidget *pageStack;
 QPushButton *dashboardButton;
