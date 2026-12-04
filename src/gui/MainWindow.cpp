@@ -4,6 +4,7 @@
 #include "core/BackupEngine.h"
 #include "database/DatabaseManager.h"
 #include "storage/ChunkStorage.h"
+#include "storage/BackupSizeCalculator.h"
 #include "core/ChunkIndex.h"
 #include <QListWidget>
 #include <QListWidgetItem>
@@ -51,6 +52,13 @@ backupStatusLabel(nullptr),
 backupCurrentFileLabel(nullptr),
 backupFilesLabel(nullptr),
 backupBytesLabel(nullptr),
+      storageUsedLabel(nullptr),
+      originalSizeLabel(nullptr),
+      spaceSavedLabel(nullptr),
+      snapshotCountLabel(nullptr),
+      storageProgressBar(nullptr),
+      refreshStorageButton(nullptr),
+      storageThread(nullptr),
             snapshotListWidget(nullptr),
       snapshotFilesWidget(nullptr),
       refreshSnapshotsButton(nullptr),
@@ -65,6 +73,7 @@ backupBytesLabel(nullptr),
     setupUi();
     setupStyles();
     updateVaultLocation();
+    refreshStorageUsage();
 
     setWindowTitle("BackupVault");
     resize(1150, 820);
@@ -73,6 +82,12 @@ backupBytesLabel(nullptr),
 
 MainWindow::~MainWindow()
 {
+    if (storageThread != nullptr) {
+        storageThread->wait();
+        delete storageThread;
+        storageThread = nullptr;
+    }
+
     if (backupThread != nullptr) {
         backupThread->wait();
         delete backupThread;
@@ -237,6 +252,64 @@ sidebarLayout->addWidget(backupsButton);
     vaultLayout->addLayout(vaultPathLayout);
 
     contentLayout->addWidget(vaultCard);
+    // Storage Usage card (BV-20)
+    QFrame *storageCard = new QFrame;
+    storageCard->setObjectName("card");
+
+    QVBoxLayout *storageLayout = new QVBoxLayout(storageCard);
+    storageLayout->setContentsMargins(22, 16, 22, 16);
+    storageLayout->setSpacing(10);
+
+    QHBoxLayout *storageHeaderLayout = new QHBoxLayout;
+
+    QLabel *storageHeading = new QLabel("Storage Usage");
+    storageHeading->setObjectName("cardTitle");
+
+    refreshStorageButton = new QPushButton("Refresh");
+    refreshStorageButton->setObjectName("secondaryButton");
+    refreshStorageButton->setCursor(Qt::PointingHandCursor);
+
+    storageHeaderLayout->addWidget(storageHeading);
+    storageHeaderLayout->addStretch();
+    storageHeaderLayout->addWidget(refreshStorageButton);
+
+    QLabel *storageDescription = new QLabel(
+        "Overview of your vault storage and space savings."
+    );
+    storageDescription->setObjectName("cardDescription");
+
+    storageUsedLabel = new QLabel("Storage used: Calculating...");
+    originalSizeLabel = new QLabel("Original data size: Calculating...");
+    spaceSavedLabel = new QLabel("Space saved: Calculating...");
+    snapshotCountLabel = new QLabel("Completed snapshots: Calculating...");
+
+    storageUsedLabel->setObjectName("cardDescription");
+    originalSizeLabel->setObjectName("cardDescription");
+    spaceSavedLabel->setObjectName("cardDescription");
+    snapshotCountLabel->setObjectName("cardDescription");
+
+    storageProgressBar = new QProgressBar;
+    storageProgressBar->setRange(0, 100);
+    storageProgressBar->setValue(0);
+    storageProgressBar->setFormat("Stored data: %p%");
+    storageProgressBar->setTextVisible(true);
+
+    storageLayout->addLayout(storageHeaderLayout);
+    storageLayout->addWidget(storageDescription);
+    storageLayout->addWidget(storageUsedLabel);
+    storageLayout->addWidget(originalSizeLabel);
+    storageLayout->addWidget(spaceSavedLabel);
+    storageLayout->addWidget(snapshotCountLabel);
+    storageLayout->addWidget(storageProgressBar);
+
+    contentLayout->addWidget(storageCard);
+
+    connect(
+        refreshStorageButton,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::refreshStorageUsage
+    );
 
     // File selection card
     QFrame *selectionCard = new QFrame;
@@ -766,6 +839,230 @@ QLabel#navigationLabel {
     )");
 }
 
+void MainWindow::refreshStorageUsage()
+{
+    // Never calculate storage while a backup is modifying the vault.
+    if (backupThread != nullptr) {
+        storageRefreshPending = true;
+        statusBar()->showMessage(
+            "Storage usage will refresh after the backup completes."
+        );
+        return;
+    }
+
+    // Avoid overlapping storage calculations.
+    if (storageThread != nullptr) {
+        storageRefreshPending = true;
+        return;
+    }
+
+    storageRefreshPending = false;
+
+    const QString requestedVaultRoot = vaultSettings.vaultRoot();
+
+    storageUsedLabel->setText("Storage used: Calculating...");
+    originalSizeLabel->setText("Original data size: Calculating...");
+    spaceSavedLabel->setText("Space saved: Calculating...");
+    snapshotCountLabel->setText("Completed snapshots: Calculating...");
+    storageProgressBar->setValue(0);
+
+    refreshStorageButton->setEnabled(false);
+    startBackupButton->setEnabled(false);
+    chooseVaultButton->setEnabled(false);
+    resetVaultButton->setEnabled(false);
+
+    QPointer<MainWindow> guard(this);
+
+    QThread *thread = QThread::create(
+        [guard, requestedVaultRoot]()
+        {
+            DatabaseManager database(requestedVaultRoot);
+
+            Status openStatus = database.open();
+
+            bool calculationOk = false;
+            QString errorMessage;
+
+            std::uint64_t storedSize = 0;
+            std::uint64_t originalSize = 0;
+            std::int64_t savedBytes = 0;
+            double savedPercent = 0.0;
+            std::uint64_t snapshotCount = 0;
+
+            if (!openStatus.isOk()) {
+                errorMessage = openStatus.message();
+            } else {
+                BackupSizeCalculator calculator(database);
+                auto result = calculator.calculateVault();
+
+                if (!result.isOk()) {
+                    errorMessage = result.message();
+                } else {
+                    const VaultSize &vaultSize = result.value();
+
+                    storedSize = vaultSize.size.storedSize;
+                    originalSize = vaultSize.size.originalSize;
+                    savedBytes = vaultSize.size.savedBytes();
+                    savedPercent = vaultSize.size.savedPercent();
+                    snapshotCount = vaultSize.snapshotCount;
+
+                    calculationOk = true;
+                }
+            }
+
+            database.close();
+
+            if (!guard)
+                return;
+
+            QMetaObject::invokeMethod(
+                guard.data(),
+                [guard,
+                 requestedVaultRoot,
+                 calculationOk,
+                 errorMessage,
+                 storedSize,
+                 originalSize,
+                 savedBytes,
+                 savedPercent,
+                 snapshotCount]()
+                {
+                    if (!guard)
+                        return;
+
+                    // Do not display results from a previous vault location.
+                    if (guard->vaultSettings.vaultRoot() != requestedVaultRoot)
+                        return;
+
+                    if (!calculationOk) {
+                        guard->storageUsedLabel->setText(
+                            "Storage used: Unavailable"
+                        );
+                        guard->originalSizeLabel->setText(
+                            "Original data size: Unavailable"
+                        );
+                        guard->spaceSavedLabel->setText(
+                            "Space saved: Unavailable"
+                        );
+                        guard->snapshotCountLabel->setText(
+                            "Completed snapshots: Unavailable"
+                        );
+                        guard->storageProgressBar->setValue(0);
+
+                        guard->statusBar()->showMessage(
+                            "Storage calculation failed: " + errorMessage,
+                            10000
+                        );
+
+                        qWarning() << "Storage calculation failed:"
+                                   << errorMessage;
+                        return;
+                    }
+
+                    auto formatBytes = [](std::uint64_t bytes) -> QString {
+                        const QStringList units = {
+                            "B", "KB", "MB", "GB", "TB"
+                        };
+
+                        double value = static_cast<double>(bytes);
+                        int unitIndex = 0;
+
+                        while (value >= 1024.0 &&
+                               unitIndex < units.size() - 1) {
+                            value /= 1024.0;
+                            ++unitIndex;
+                        }
+
+                        return QString("%1 %2")
+                            .arg(value, 0, 'f',
+                                 unitIndex == 0 ? 0 : 2)
+                            .arg(units.at(unitIndex));
+                    };
+
+                    guard->storageUsedLabel->setText(
+                        "Storage used: " + formatBytes(storedSize)
+                    );
+
+                    guard->originalSizeLabel->setText(
+                        "Original data size: " + formatBytes(originalSize)
+                    );
+
+                    if (savedBytes >= 0) {
+                        guard->spaceSavedLabel->setText(
+                            QString("Space saved: %1 (%2%)")
+                                .arg(formatBytes(
+                                    static_cast<std::uint64_t>(savedBytes)
+                                ))
+                                .arg(savedPercent, 0, 'f', 2)
+                        );
+                    } else {
+                        guard->spaceSavedLabel->setText(
+                            QString("Storage overhead: %1 (%2%)")
+                                .arg(formatBytes(
+                                    static_cast<std::uint64_t>(-savedBytes)
+                                ))
+                                .arg(-savedPercent, 0, 'f', 2)
+                        );
+                    }
+
+                    guard->snapshotCountLabel->setText(
+                        QString("Completed snapshots: %1")
+                            .arg(static_cast<qulonglong>(snapshotCount))
+                    );
+
+                    int progress = 0;
+
+                    if (originalSize > 0) {
+                        const double percentage =
+                            static_cast<double>(storedSize) /
+                            static_cast<double>(originalSize) * 100.0;
+
+                        progress = static_cast<int>(
+                            std::clamp(percentage, 0.0, 100.0)
+                        );
+                    }
+
+                    guard->storageProgressBar->setValue(progress);
+                    guard->storageProgressBar->setFormat(
+                        "Stored vs original: %p%"
+                    );
+
+                    guard->statusBar()->showMessage(
+                        "Storage usage updated successfully.",
+                        4000
+                    );
+                },
+                Qt::QueuedConnection
+            );
+        }
+    );
+
+    storageThread = thread;
+
+    connect(
+        thread,
+        &QThread::finished,
+        this,
+        [this, thread]()
+        {
+            if (storageThread == thread)
+                storageThread = nullptr;
+
+            thread->deleteLater();
+
+            refreshStorageButton->setEnabled(true);
+            startBackupButton->setEnabled(backupThread == nullptr);
+            updateVaultLocation();
+
+            if (storageRefreshPending) {
+                storageRefreshPending = false;
+                refreshStorageUsage();
+            }
+        }
+    );
+
+    thread->start();
+}
 void MainWindow::refreshSnapshotHistory()
 {
     snapshotListWidget->clear();
@@ -995,15 +1292,18 @@ void MainWindow::updateVaultLocation()
     vaultPathLabel->setText(text);
     vaultPathLabel->setToolTip(path);
 
+    const bool workersIdle =
+        backupThread == nullptr && storageThread == nullptr;
+
     resetVaultButton->setEnabled(
-        vaultSettings.isCustomRoot() && backupThread == nullptr
+        vaultSettings.isCustomRoot() && workersIdle
     );
-    chooseVaultButton->setEnabled(backupThread == nullptr);
+    chooseVaultButton->setEnabled(workersIdle);
 }
 
 bool MainWindow::confirmVaultChangeAllowed()
 {
-    if (backupThread == nullptr) {
+    if (backupThread == nullptr && storageThread == nullptr) {
         return true;
     }
 
@@ -1129,6 +1429,7 @@ void MainWindow::chooseVaultFolder()
 
     updateVaultLocation();
     refreshSnapshotHistory();
+    refreshStorageUsage();
 
     statusBar()->showMessage(
         "Backup destination updated successfully.",
@@ -1177,6 +1478,7 @@ void MainWindow::resetVaultFolder()
 
     updateVaultLocation();
     refreshSnapshotHistory();
+    refreshStorageUsage();
 
     statusBar()->showMessage(
         "Default backup destination restored.",
@@ -1187,7 +1489,7 @@ void MainWindow::resetVaultFolder()
 void MainWindow::startBackup()
 {
     // Prevent starting another backup while one is running.
-    if (backupThread != nullptr) {
+    if (backupThread != nullptr || storageThread != nullptr) {
         return;
     }
 
@@ -1442,6 +1744,7 @@ guard->backupCurrentFileLabel->setText("Current file: None");
 guard->fileSelectionWidget->markPathsBackedUp(selectedPaths);
 
 guard->refreshSnapshotHistory();
+                    guard->refreshStorageUsage();
 
 // Reset progress bar after 3 seconds.
 QTimer::singleShot(3000, guard.data(), [guard]()
@@ -1483,6 +1786,10 @@ guard->statusBar()->showMessage(
             startBackupButton->setEnabled(true);
             updateVaultLocation();
 
+            if (storageRefreshPending) {
+                storageRefreshPending = false;
+                refreshStorageUsage();
+            }
             thread->deleteLater();
         }
     );

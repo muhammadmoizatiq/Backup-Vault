@@ -33,6 +33,7 @@ private:
     void setupUi();
     void setupStyles();
     void updateVaultLocation();
+    void refreshStorageUsage();
 
     void refreshSnapshotHistory();
     void applySnapshotFilters();
@@ -54,6 +55,18 @@ QLabel *backupStatusLabel;
 QLabel *backupCurrentFileLabel;
 QLabel *backupFilesLabel;
 QLabel *backupBytesLabel;
+
+    // Storage usage
+    QLabel *storageUsedLabel;
+    QLabel *originalSizeLabel;
+    QLabel *spaceSavedLabel;
+    QLabel *snapshotCountLabel;
+    QProgressBar *storageProgressBar;
+    QPushButton *refreshStorageButton;
+
+    // Background storage calculation thread
+    QThread *storageThread;
+    bool storageRefreshPending = false;
 
     // Snapshot history
     QListWidget *snapshotListWidget;
