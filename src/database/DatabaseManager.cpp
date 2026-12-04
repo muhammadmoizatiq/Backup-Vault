@@ -4,6 +4,11 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QDebug>
+
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStringList>
@@ -80,9 +85,12 @@ Status notOpen()
 
 Status queryFailure(const QString &what, const QSqlQuery &query)
 {
-    return Status::failure(
-        what + ": " + query.lastError().text()
-    );
+    const QString errorMessage =
+        what + ": " + query.lastError().text();
+
+    qWarning() << "Database query failed:" << errorMessage;
+
+    return Status::failure(errorMessage);
 }
 
 // Same tables, columns and indexes as docs/DatabaseSchema.md.
@@ -196,6 +204,8 @@ bool DatabaseManager::isOpen() const
 Status DatabaseManager::open()
 {
     if (QThread::currentThread() != m_ownerThread) {
+        qWarning() << "Database opened from the wrong thread.";
+
         return Status::failure(
             "DatabaseManager must be opened and used on the thread where it was constructed."
         );
@@ -205,6 +215,8 @@ Status DatabaseManager::open()
         return Status::success();
 
     if (!QDir().mkpath(QFileInfo(databasePath()).absolutePath())) {
+        qWarning() << "Cannot create database folder:" << databasePath();
+
         return Status::failure(
             "Cannot create database folder: " + databasePath()
         );
@@ -222,8 +234,6 @@ Status DatabaseManager::open()
     return status;
 }
 
-// All QSqlDatabase objects live inside this function, so none remains
-// alive when close() calls removeDatabase().
 Status DatabaseManager::openConnection()
 {
     QSqlDatabase db =
@@ -232,9 +242,12 @@ Status DatabaseManager::openConnection()
     db.setDatabaseName(databasePath());
 
     if (!db.open()) {
-        return Status::failure(
-            "Cannot open database: " + db.lastError().text()
-        );
+        const QString errorMessage =
+            "Cannot open database: " + db.lastError().text();
+
+        qWarning() << errorMessage;
+
+        return Status::failure(errorMessage);
     }
 
     // SQLite ignores foreign keys unless enabled on every connection.
@@ -246,6 +259,9 @@ Status DatabaseManager::openConnection()
     if (!pragma.exec("PRAGMA foreign_keys") ||
         !pragma.next() ||
         pragma.value(0).toInt() != 1) {
+
+        qWarning() << "SQLite did not enable foreign key enforcement.";
+
         return Status::failure(
             "SQLite did not enable foreign key enforcement."
         );
@@ -274,6 +290,10 @@ Status DatabaseManager::createSchemaIfNeeded(QSqlDatabase &db)
         return Status::success();
 
     if (version > kSchemaVersion) {
+        qWarning() << "Database schema is newer than this BackupVault version."
+                   << "| Database version:" << version
+                   << "| Supported version:" << kSchemaVersion;
+
         return Status::failure(
             "Database was created by a newer version of BackupVault."
         );
@@ -281,9 +301,12 @@ Status DatabaseManager::createSchemaIfNeeded(QSqlDatabase &db)
 
     // Version 0: create the complete schema transactionally.
     if (!db.transaction()) {
-        return Status::failure(
-            "Cannot start schema creation: " + db.lastError().text()
-        );
+        const QString errorMessage =
+            "Cannot start schema creation: " + db.lastError().text();
+
+        qCritical() << errorMessage;
+
+        return Status::failure(errorMessage);
     }
 
     for (const char *sql : kSchemaStatements) {
@@ -291,7 +314,11 @@ Status DatabaseManager::createSchemaIfNeeded(QSqlDatabase &db)
             Status failure =
                 queryFailure("Cannot create database tables", query);
 
-            db.rollback();
+            if (!db.rollback()) {
+                qCritical() << "Cannot roll back failed schema creation:"
+                            << db.lastError().text();
+            }
+
             return failure;
         }
     }
@@ -299,19 +326,29 @@ Status DatabaseManager::createSchemaIfNeeded(QSqlDatabase &db)
     if (!query.exec(
             "PRAGMA user_version = " +
             QString::number(kSchemaVersion))) {
+
         Status failure =
             queryFailure("Cannot save database version", query);
 
-        db.rollback();
+        if (!db.rollback()) {
+            qCritical() << "Cannot roll back failed schema version update:"
+                        << db.lastError().text();
+        }
+
         return failure;
     }
 
     if (!db.commit()) {
-        return Status::failure(
-            "Cannot finish schema creation: " +
-            db.lastError().text()
-        );
+        const QString errorMessage =
+            "Cannot finish schema creation: " + db.lastError().text();
+
+        qCritical() << errorMessage;
+
+        return Status::failure(errorMessage);
     }
+
+    qInfo() << "Database schema initialized successfully."
+            << "| Version:" << kSchemaVersion;
 
     return Status::success();
 }
@@ -343,9 +380,12 @@ Status DatabaseManager::beginTransaction()
     QSqlDatabase db = database();
 
     if (!db.transaction()) {
-        return Status::failure(
-            "Cannot start transaction: " + db.lastError().text()
-        );
+        const QString errorMessage =
+            "Cannot start transaction: " + db.lastError().text();
+
+        qCritical() << errorMessage;
+
+        return Status::failure(errorMessage);
     }
 
     return Status::success();
@@ -359,9 +399,12 @@ Status DatabaseManager::commit()
     QSqlDatabase db = database();
 
     if (!db.commit()) {
-        return Status::failure(
-            "Cannot commit transaction: " + db.lastError().text()
-        );
+        const QString errorMessage =
+            "Cannot commit transaction: " + db.lastError().text();
+
+        qCritical() << errorMessage;
+
+        return Status::failure(errorMessage);
     }
 
     return Status::success();
@@ -375,9 +418,12 @@ Status DatabaseManager::rollback()
     QSqlDatabase db = database();
 
     if (!db.rollback()) {
-        return Status::failure(
-            "Cannot roll back transaction: " + db.lastError().text()
-        );
+        const QString errorMessage =
+            "Cannot roll back transaction: " + db.lastError().text();
+
+        qCritical() << errorMessage;
+
+        return Status::failure(errorMessage);
     }
 
     return Status::success();
@@ -587,7 +633,7 @@ Result<SnapshotRecord> DatabaseManager::getSnapshot(
 
     QSqlQuery query(database());
     query.prepare(
-        "SELECT id, name, status FROM snapshots WHERE id = ?"
+        "SELECT id, name, status, created_at FROM snapshots WHERE id = ?"
     );
     query.addBindValue(static_cast<qlonglong>(snapshotId));
 
@@ -605,6 +651,7 @@ Result<SnapshotRecord> DatabaseManager::getSnapshot(
     snapshot.id = query.value(0).toLongLong();
     snapshot.name = query.value(1).toString();
     snapshot.status = query.value(2).toString();
+    snapshot.createdAt = query.value(3).toString();
 
     if (snapshot.status != QStringLiteral("complete")) {
         return Result<SnapshotRecord>::failure(
@@ -613,6 +660,53 @@ Result<SnapshotRecord> DatabaseManager::getSnapshot(
     }
 
     return Result<SnapshotRecord>::success(snapshot);
+}
+
+Result<std::vector<SnapshotRecord>> DatabaseManager::getSnapshots() const
+{
+    if (!isOpen()) {
+        return Result<std::vector<SnapshotRecord>>::failure(
+            "Database is not open."
+        );
+    }
+
+    QSqlQuery query(database());
+
+    query.prepare(
+        "SELECT id, name, status, created_at "
+        "FROM snapshots "
+        "WHERE status = 'complete' "
+        "ORDER BY created_at DESC, id DESC"
+    );
+
+    if (!query.exec()) {
+        return Result<std::vector<SnapshotRecord>>::failure(
+            "Cannot retrieve snapshots: " + query.lastError().text()
+        );
+    }
+
+    std::vector<SnapshotRecord> snapshots;
+
+    while (query.next()) {
+        SnapshotRecord snapshot;
+
+        snapshot.id = query.value(0).toLongLong();
+        snapshot.name = query.value(1).toString();
+        snapshot.status = query.value(2).toString();
+        snapshot.createdAt = query.value(3).toString();
+
+        if (snapshot.id <= 0 || snapshot.createdAt.isEmpty()) {
+            return Result<std::vector<SnapshotRecord>>::failure(
+                "Database contains invalid snapshot metadata."
+            );
+        }
+
+        snapshots.push_back(snapshot);
+    }
+
+    return Result<std::vector<SnapshotRecord>>::success(
+        std::move(snapshots)
+    );
 }
 
 Result<std::vector<FileEntryRecord>> DatabaseManager::getSnapshotFiles(

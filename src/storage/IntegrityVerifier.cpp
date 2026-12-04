@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QCryptographicHash>
+#include <QDebug>
 #include <QDir>
 #include <QFileInfo>
 #include <QLockFile>
@@ -18,6 +19,11 @@ void addProblem(
     const QString &message)
 {
     ++summary.problemCount;
+
+    qWarning() << "Integrity verification problem:"
+               << "| Path:" << path
+               << "| Chunk:" << chunkHash
+               << "| Details:" << message;
 
     if (summary.problems.size() >= kMaxReportedProblems)
         return;
@@ -188,41 +194,65 @@ void IntegrityVerifier::checkFile(
 
 Result<VerifySummary> IntegrityVerifier::verifySnapshot(std::int64_t snapshotId)
 {
+    qInfo() << "Starting integrity verification. Snapshot ID:"
+            << snapshotId;
+
     if (!m_database.isOpen()) {
+        qWarning() << "Integrity verification failed: database is not open.";
+
         return Result<VerifySummary>::failure(
             "Database must be open before verifying a snapshot.");
     }
 
     if (snapshotId <= 0) {
-        return Result<VerifySummary>::failure("Snapshot ID must be positive.");
+        qWarning() << "Integrity verification failed: invalid snapshot ID:"
+                   << snapshotId;
+
+        return Result<VerifySummary>::failure(
+            "Snapshot ID must be positive.");
     }
 
     const QFileInfo vaultInfo(m_vaultRoot);
 
     if (!vaultInfo.exists() || !vaultInfo.isDir()) {
-        return Result<VerifySummary>::failure("Vault root is missing or is not a directory.");
+        qWarning() << "Integrity verification failed: vault root is missing or invalid:"
+                   << m_vaultRoot;
+
+        return Result<VerifySummary>::failure(
+            "Vault root is missing or is not a directory.");
     }
 
-    // Same lock file as BackupEngine and RestoreEngine: a backup must not
-    // be adding chunks while we read them.
-    QLockFile lock(QDir(vaultInfo.canonicalFilePath()).filePath("backupvault.lock"));
+    // Same lock file as BackupEngine and RestoreEngine.
+    QLockFile lock(
+        QDir(vaultInfo.canonicalFilePath()).filePath("backupvault.lock")
+    );
+
     // No time-based expiry: a long backup/restore must never lose the lock.
-    // Qt still detects a lock whose owner process is gone.
     lock.setStaleLockTime(0);
 
     if (!lock.tryLock(0)) {
-        return Result<VerifySummary>::failure("The vault is locked by another operation.");
+        qWarning() << "Integrity verification could not acquire vault lock:"
+                   << lock.error();
+
+        return Result<VerifySummary>::failure(
+            "The vault is locked by another operation.");
     }
 
     const auto snapshot = m_database.getSnapshot(snapshotId);
 
     if (!snapshot.isOk()) {
+        qWarning() << "Cannot retrieve snapshot for integrity verification:"
+                   << snapshot.message();
+
         return Result<VerifySummary>::failure(snapshot.message());
     }
 
     const auto entries = m_database.getSnapshotFiles(snapshotId);
 
     if (!entries.isOk()) {
+        qWarning() << "Cannot retrieve snapshot files for integrity verification:"
+                   << entries.message();
+
         return Result<VerifySummary>::failure(entries.message());
     }
 
@@ -236,7 +266,15 @@ Result<VerifySummary> IntegrityVerifier::verifySnapshot(std::int64_t snapshotId)
             checkFile(entry, summary);
     }
 
+    qInfo() << "Integrity verification completed."
+            << "| Snapshot ID:" << summary.snapshotId
+            << "| Files checked:" << summary.filesChecked
+            << "| Directories checked:" << summary.directoriesChecked
+            << "| Chunks read:" << summary.chunksRead
+            << "| Problems:" << summary.problemCount;
+
     return Result<VerifySummary>::success(std::move(summary));
 }
 
-}  // namespace bv
+ // namespace bv
+}

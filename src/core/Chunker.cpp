@@ -1,5 +1,6 @@
 #include "core/Chunker.h"
 
+#include <QDebug>
 #include <QFile>
 
 #include <utility>
@@ -9,30 +10,42 @@ namespace bv {
 Status Chunker::streamFile(
     const QString &filePath,
     const ChunkCallback &callback
-) {
+)
+{
     if (!callback)
         return Status::failure("Chunk callback is empty.");
 
     QFile file(filePath);
 
     if (!file.open(QIODevice::ReadOnly)) {
-        return Status::failure(
-            QString("Could not open file: %1").arg(file.errorString())
-        );
+        const QString errorMessage =
+            QString("Could not open file: %1").arg(file.errorString());
+
+        qWarning() << "Chunker:" << filePath << errorMessage;
+
+        return Status::failure(errorMessage);
     }
+
+    qInfo() << "Starting file chunking:" << filePath;
 
     while (true) {
         QByteArray data = file.read(static_cast<qint64>(kChunkSize));
 
         if (data.isEmpty()) {
             if (file.error() != QFileDevice::NoError) {
-                return Status::failure(
-                    QString("Error reading file: %1").arg(file.errorString())
-                );
+                const QString errorMessage =
+                    QString("Error reading file: %1").arg(file.errorString());
+
+                qWarning() << "Chunker:" << filePath << errorMessage;
+
+                return Status::failure(errorMessage);
             }
 
             if (file.atEnd())
                 break;
+
+            qWarning() << "Chunker: File reading stopped unexpectedly:"
+                       << filePath;
 
             return Status::failure(
                 "File reading stopped unexpectedly."
@@ -55,6 +68,8 @@ Status Chunker::streamFile(
         if (!callbackStatus.isOk())
             return callbackStatus;
     }
+
+    qInfo() << "File chunking completed:" << filePath;
 
     return Status::success();
 }

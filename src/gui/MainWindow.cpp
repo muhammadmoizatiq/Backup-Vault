@@ -928,132 +928,50 @@ void MainWindow::chooseVaultFolder()
 
     const QString cleanSelected = QDir::cleanPath(selectedPath);
 
-    if (cleanSelected == currentRoot) {
-        statusBar()->showMessage(
-            "That is already the backup destination.",
-            5000
-        );
-        return;
-    }
+   if (!directoryInfo.isDir() || !directoryInfo.isWritable()) {
+    qWarning() << "Selected vault folder is invalid or not writable:"
+               << selectedPath;
 
-    // Validate: absolute, a real writable folder, not nested in the vault.
-    const DestinationCheck check =
-        vaultSettings.validateDestination(cleanSelected);
-
-    if (!check.ok) {
-        qWarning() << "Rejected backup destination:" << cleanSelected
-                   << "-" << check.message;
-
-        QMessageBox::warning(
-            this,
-            "Invalid Backup Destination",
-            check.message
-        );
-        return;
-    }
-
-    // Describe what the user is about to choose.
-    QString detail;
-
-    if (VaultSettings::containsVault(cleanSelected)) {
-        detail =
-            "An existing BackupVault was found in the selected folder. "
-            "Its snapshots will be used.\n\n";
-    } else if (!VaultSettings::isEmptyOrMissing(cleanSelected)) {
-        detail =
-            "The selected folder is not empty and is not a BackupVault. "
-            "BackupVault will add its own files (chunks, storage) next to "
-            "your existing files. A new empty folder is recommended.\n\n";
-    } else {
-        detail =
-            "A new, empty vault will be created in the selected folder.\n\n";
-    }
-
-    const qint64 freeBytes = VaultSettings::freeSpaceBytes(cleanSelected);
-    if (freeBytes >= 0) {
-        detail += "Free space there: "
-                + QLocale().formattedDataSize(freeBytes) + "\n\n";
-    }
-
-    QMessageBox::StandardButton reply = QMessageBox::question(
+    QMessageBox::warning(
         this,
-        "Change Backup Destination?",
-        detail
-            + "Changing the destination does not move your existing backup data.\n"
-              "Your current backups will stay in:\n"
-            + currentRoot
-            + "\n\nDo you want to continue?",
-        QMessageBox::Yes | QMessageBox::No,
-        QMessageBox::No
+        "Invalid Vault Location",
+        "Please select an existing writable directory."
     );
-
-    if (reply != QMessageBox::Yes) {
-        return;
-    }
-
-    if (!vaultSettings.setVaultRoot(cleanSelected)) {
-        qCritical() << "Could not save the vault location:"
-                    << cleanSelected << vaultSettings.lastError();
-
-        QMessageBox::critical(
-            this,
-            "Settings Error",
-            vaultSettings.lastError().isEmpty()
-                ? QString("Could not save the backup destination.")
-                : vaultSettings.lastError()
-        );
-        return;
-    }
-
-    qInfo() << "Backup destination changed to:" << cleanSelected;
-
-    updateVaultLocation();
-    refreshSnapshotHistory();
-
-    statusBar()->showMessage(
-        "Backup destination updated successfully.",
-        5000
-    );
+    return;
 }
 
-void MainWindow::resetVaultFolder()
-{
-    if (!confirmVaultChangeAllowed()) {
-        return;
-    }
+    // Ask for confirmation before changing the vault location.
+    if (selectedPath != vaultSettings.vaultRoot()) {
 
-    if (!vaultSettings.isCustomRoot()) {
-        return;
-    }
-
-    QMessageBox::StandardButton reply = QMessageBox::question(
-        this,
-        "Use Default Location?",
-        "BackupVault will go back to its default location:\n"
-            + vaultSettings.defaultVaultRoot()
-            + "\n\nYour backups in the current location are not moved or deleted.\n\n"
-              "Do you want to continue?",
-        QMessageBox::Yes | QMessageBox::No,
-        QMessageBox::No
-    );
-
-    if (reply != QMessageBox::Yes) {
-        return;
-    }
-
-    if (!vaultSettings.resetToDefault()) {
-        qCritical() << "Could not restore default vault location:"
-                    << vaultSettings.lastError();
-
-        QMessageBox::critical(
+        QMessageBox::StandardButton reply = QMessageBox::question(
             this,
-            "Settings Error",
-            vaultSettings.lastError()
+            "Change Vault Location?",
+            "Changing the vault location does not move your existing backup data.\n\n"
+            "Your current database and backup chunks will remain in:\n"
+            + vaultSettings.vaultRoot()
+            + "\n\nThe new location will be used as a separate vault. "
+              "Your existing snapshots will not automatically appear there.\n\n"
+              "Do you want to continue?",
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No
         );
-        return;
+
+        if (reply != QMessageBox::Yes) {
+            return;
+        }
     }
 
-    qInfo() << "Backup destination reset to default.";
+    if (!vaultSettings.setVaultRoot(selectedPath)) {
+    qCritical() << "Could not save the vault location:"
+                << selectedPath;
+
+    QMessageBox::critical(
+        this,
+        "Settings Error",
+        "Could not save the vault location."
+    );
+    return;
+}
 
     updateVaultLocation();
     refreshSnapshotHistory();
@@ -1122,8 +1040,6 @@ void MainWindow::startBackup()
         << "Vault:" << vaultRoot;
     // Prepare GUI.
 startBackupButton->setEnabled(false);
-chooseVaultButton->setEnabled(false);
-resetVaultButton->setEnabled(false);
 backupProgressBar->setValue(0);
 
 backupStatusLabel->setText("Status: Running");

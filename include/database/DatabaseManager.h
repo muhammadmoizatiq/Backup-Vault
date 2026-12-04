@@ -27,6 +27,7 @@ struct SnapshotRecord {
     std::int64_t id = 0;
     QString name;
     QString status;
+    QString createdAt;
 };
 
 // One file or directory stored in a snapshot.
@@ -101,6 +102,8 @@ public:
     // Read-only snapshot access for restore operations. Only complete snapshots
     // are returned. File entries are ordered by relative path for stable output.
     Result<SnapshotRecord> getSnapshot(std::int64_t snapshotId) const;
+    // Returns all complete snapshots, newest first.
+Result<std::vector<SnapshotRecord>> getSnapshots() const;
     Result<std::vector<FileEntryRecord>> getSnapshotFiles(
         std::int64_t snapshotId
     ) const;
