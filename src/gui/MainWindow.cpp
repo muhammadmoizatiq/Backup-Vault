@@ -17,6 +17,7 @@
 #include <QMetaObject>
 
 #include <QLineEdit>
+#include <QComboBox>
 #include <QProgressBar>
 #include "gui/MainWindow.h"
 
@@ -50,6 +51,9 @@ backupBytesLabel(nullptr),
             snapshotListWidget(nullptr),
       snapshotFilesWidget(nullptr),
       refreshSnapshotsButton(nullptr),
+     snapshotSearchInput(nullptr),
+     snapshotDateFilter(nullptr),
+     clearSnapshotFiltersButton(nullptr),
       pageStack(nullptr),
       dashboardButton(nullptr),
       backupsButton(nullptr),
@@ -299,6 +303,25 @@ selectionLayout->addWidget(backupBytesLabel);
     );
     historyDescription->setObjectName("cardDescription");
 
+    // Snapshot search and date filters
+    QHBoxLayout *filterLayout = new QHBoxLayout;
+
+    snapshotSearchInput = new QLineEdit;
+    snapshotSearchInput->setPlaceholderText("Search snapshots by name...");
+    snapshotSearchInput->setClearButtonEnabled(true);
+
+    snapshotDateFilter = new QComboBox;
+    snapshotDateFilter->addItem("All Dates", "all");
+    snapshotDateFilter->addItem("Today", "today");
+    snapshotDateFilter->addItem("Last 7 Days", "7");
+    snapshotDateFilter->addItem("Last 30 Days", "30");
+
+    clearSnapshotFiltersButton = new QPushButton("Clear Filters");
+
+    filterLayout->addWidget(snapshotSearchInput, 2);
+    filterLayout->addWidget(snapshotDateFilter, 1);
+    filterLayout->addWidget(clearSnapshotFiltersButton);
+
     refreshSnapshotsButton = new QPushButton("Refresh History");
 
     snapshotListWidget = new QListWidget;
@@ -312,6 +335,7 @@ selectionLayout->addWidget(backupBytesLabel);
 
     historyLayout->addWidget(historyTitle);
     historyLayout->addWidget(historyDescription);
+    historyLayout->addLayout(filterLayout);
     historyLayout->addWidget(refreshSnapshotsButton);
     historyLayout->addWidget(snapshotListWidget);
     historyLayout->addWidget(contentsTitle);
@@ -379,6 +403,38 @@ pageStack->setCurrentWidget(content);
         &QPushButton::clicked,
         this,
         &MainWindow::refreshSnapshotHistory
+    );
+
+    // Apply filters whenever search text changes
+    connect(
+        snapshotSearchInput,
+        &QLineEdit::textChanged,
+        this,
+        [this](const QString &) {
+            applySnapshotFilters();
+        }
+    );
+
+    // Apply filters whenever date selection changes
+    connect(
+        snapshotDateFilter,
+        &QComboBox::currentIndexChanged,
+        this,
+        [this](int) {
+            applySnapshotFilters();
+        }
+    );
+
+    // Reset both filters
+    connect(
+        clearSnapshotFiltersButton,
+        &QPushButton::clicked,
+        this,
+        [this]() {
+            snapshotSearchInput->clear();
+            snapshotDateFilter->setCurrentIndex(0);
+            applySnapshotFilters();
+        }
     );
 
     // Dashboard navigation
@@ -746,6 +802,9 @@ void MainWindow::refreshSnapshotHistory()
             QVariant::fromValue(static_cast<qlonglong>(snapshot.id))
         );
 
+        item->setData(Qt::UserRole + 1, snapshotName);
+        item->setData(Qt::UserRole + 2, dateTime);
+
         snapshotListWidget->addItem(item);
     }
 
@@ -754,6 +813,67 @@ void MainWindow::refreshSnapshotHistory()
             .arg(snapshots.size()),
         5000
     );
+    applySnapshotFilters();
+
+}
+
+void MainWindow::applySnapshotFilters()
+{
+    const QString searchText = snapshotSearchInput->text().trimmed();
+    const QString dateFilter = snapshotDateFilter->currentData().toString();
+
+    const QDateTime now = QDateTime::currentDateTime();
+
+    int visibleCount = 0;
+
+    for (int i = 0; i < snapshotListWidget->count(); ++i) {
+        QListWidgetItem *item = snapshotListWidget->item(i);
+
+        const QString snapshotName =
+            item->data(Qt::UserRole + 1).toString();
+
+        const QDateTime createdAt =
+            item->data(Qt::UserRole + 2).toDateTime();
+
+        const bool matchesSearch =
+            snapshotName.contains(searchText, Qt::CaseInsensitive);
+
+        bool matchesDate = true;
+
+        if (dateFilter == "today") {
+            matchesDate = createdAt.isValid()
+                && createdAt.toLocalTime().date() == now.date();
+        }
+        else if (dateFilter == "7") {
+            matchesDate = createdAt.isValid()
+                && createdAt >= now.addDays(-7)
+                && createdAt <= now;
+        }
+        else if (dateFilter == "30") {
+            matchesDate = createdAt.isValid()
+                && createdAt >= now.addDays(-30)
+                && createdAt <= now;
+        }
+
+        const bool visible = matchesSearch && matchesDate;
+        item->setHidden(!visible);
+
+        if (visible) {
+            ++visibleCount;
+        }
+    }
+
+    if (visibleCount == 0) {
+        statusBar()->showMessage(
+            "No snapshots match your search and filters."
+        );
+    }
+    else {
+        statusBar()->showMessage(
+            QString("Showing %1 snapshot(s).").arg(visibleCount),
+            5000
+        );
+    }
 }
 void MainWindow::showSelectedSnapshotFiles()
 {
