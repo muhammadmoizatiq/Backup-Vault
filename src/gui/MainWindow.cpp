@@ -23,7 +23,9 @@
 #include "gui/FileSelectionWidget.h"
 
 #include <QFileDialog>
+#include <QDir>
 #include <QFileInfo>
+#include <QLocale>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -39,6 +41,7 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent),
       vaultPathLabel(nullptr),
       chooseVaultButton(nullptr),
+      resetVaultButton(nullptr),
       fileSelectionWidget(nullptr),
       snapshotNameInput(nullptr),
       startBackupButton(nullptr),
@@ -214,7 +217,15 @@ sidebarLayout->addWidget(backupsButton);
     chooseVaultButton->setObjectName("primaryButton");
     chooseVaultButton->setCursor(Qt::PointingHandCursor);
 
+    resetVaultButton = new QPushButton("Use default");
+    resetVaultButton->setObjectName("secondaryButton");
+    resetVaultButton->setCursor(Qt::PointingHandCursor);
+    resetVaultButton->setToolTip(
+        "Go back to the default backup location."
+    );
+
     vaultPathLayout->addWidget(vaultPathLabel, 1);
+    vaultPathLayout->addWidget(resetVaultButton);
     vaultPathLayout->addWidget(chooseVaultButton);
 
     vaultLayout->addWidget(vaultHeading);
@@ -365,6 +376,13 @@ pageStack->setCurrentWidget(content);
         &QPushButton::clicked,
         this,
         &MainWindow::chooseVaultFolder
+    );
+
+    connect(
+        resetVaultButton,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::resetVaultFolder
     );
 
     connect(
@@ -589,6 +607,25 @@ QLabel#navigationLabel {
         QPushButton#primaryButton:disabled {
             background-color: #A9BDD6;
             color: #EEF3FA;
+        }
+
+        QPushButton#secondaryButton {
+            background-color: #FFFFFF;
+            color: #2869B2;
+            border: 1px solid #2869B2;
+            border-radius: 6px;
+            padding: 10px 16px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        QPushButton#secondaryButton:hover {
+            background-color: #EEF3FA;
+        }
+
+        QPushButton#secondaryButton:disabled {
+            color: #A9BDD6;
+            border-color: #A9BDD6;
         }
 
         QListWidget {
@@ -822,15 +859,66 @@ void MainWindow::showSelectedSnapshotFiles()
 void MainWindow::updateVaultLocation()
 {
     const QString path = vaultSettings.vaultRoot();
-    vaultPathLabel->setText(path);
+
+    QString text = path;
+
+    if (!vaultSettings.isCustomRoot()) {
+        text += "  (default location)";
+    }
+
+    const qint64 freeBytes = VaultSettings::freeSpaceBytes(path);
+
+    if (freeBytes >= 0) {
+        text += "\nFree space: " + QLocale().formattedDataSize(freeBytes);
+    }
+
+    vaultPathLabel->setText(text);
+    vaultPathLabel->setToolTip(path);
+
+    resetVaultButton->setEnabled(
+        vaultSettings.isCustomRoot() && backupThread == nullptr
+    );
+    chooseVaultButton->setEnabled(backupThread == nullptr);
+}
+
+bool MainWindow::confirmVaultChangeAllowed()
+{
+    if (backupThread == nullptr) {
+        return true;
+    }
+
+    QMessageBox::information(
+        this,
+        "Backup In Progress",
+        "The backup destination cannot be changed while a backup is running. "
+        "Please wait for the backup to finish."
+    );
+
+    return false;
 }
 
 void MainWindow::chooseVaultFolder()
 {
+    if (!confirmVaultChangeAllowed()) {
+        return;
+    }
+
+    const QString currentRoot = vaultSettings.vaultRoot();
+
+    // Start the dialog in the current vault, or its nearest existing parent.
+    QString startDir = currentRoot;
+    while (!QFileInfo::exists(startDir) && !QFileInfo(startDir).isRoot()) {
+        const QString parent = QFileInfo(startDir).absolutePath();
+        if (parent == startDir) {
+            break;
+        }
+        startDir = parent;
+    }
+
     const QString selectedPath = QFileDialog::getExistingDirectory(
         this,
         "Choose BackupVault Storage Location",
-        vaultSettings.vaultRoot(),
+        startDir,
         QFileDialog::ShowDirsOnly
     );
 
@@ -838,58 +926,140 @@ void MainWindow::chooseVaultFolder()
         return;
     }
 
-    const QFileInfo directoryInfo(selectedPath);
+    const QString cleanSelected = QDir::cleanPath(selectedPath);
 
-   if (!directoryInfo.isDir() || !directoryInfo.isWritable()) {
-    qWarning() << "Selected vault folder is invalid or not writable:"
-               << selectedPath;
-
-    QMessageBox::warning(
-        this,
-        "Invalid Vault Location",
-        "Please select an existing writable directory."
-    );
-    return;
-}
-
-    // Ask for confirmation before changing the vault location.
-    if (selectedPath != vaultSettings.vaultRoot()) {
-
-        QMessageBox::StandardButton reply = QMessageBox::question(
-            this,
-            "Change Vault Location?",
-            "Changing the vault location does not move your existing backup data.\n\n"
-            "Your current database and backup chunks will remain in:\n"
-            + vaultSettings.vaultRoot()
-            + "\n\nThe new location will be used as a separate vault. "
-              "Your existing snapshots will not automatically appear there.\n\n"
-              "Do you want to continue?",
-            QMessageBox::Yes | QMessageBox::No,
-            QMessageBox::No
+    if (cleanSelected == currentRoot) {
+        statusBar()->showMessage(
+            "That is already the backup destination.",
+            5000
         );
-
-        if (reply != QMessageBox::Yes) {
-            return;
-        }
+        return;
     }
 
-    if (!vaultSettings.setVaultRoot(selectedPath)) {
-    qCritical() << "Could not save the vault location:"
-                << selectedPath;
+    // Validate: absolute, a real writable folder, not nested in the vault.
+    const DestinationCheck check =
+        vaultSettings.validateDestination(cleanSelected);
 
-    QMessageBox::critical(
+    if (!check.ok) {
+        qWarning() << "Rejected backup destination:" << cleanSelected
+                   << "-" << check.message;
+
+        QMessageBox::warning(
+            this,
+            "Invalid Backup Destination",
+            check.message
+        );
+        return;
+    }
+
+    // Describe what the user is about to choose.
+    QString detail;
+
+    if (VaultSettings::containsVault(cleanSelected)) {
+        detail =
+            "An existing BackupVault was found in the selected folder. "
+            "Its snapshots will be used.\n\n";
+    } else if (!VaultSettings::isEmptyOrMissing(cleanSelected)) {
+        detail =
+            "The selected folder is not empty and is not a BackupVault. "
+            "BackupVault will add its own files (chunks, storage) next to "
+            "your existing files. A new empty folder is recommended.\n\n";
+    } else {
+        detail =
+            "A new, empty vault will be created in the selected folder.\n\n";
+    }
+
+    const qint64 freeBytes = VaultSettings::freeSpaceBytes(cleanSelected);
+    if (freeBytes >= 0) {
+        detail += "Free space there: "
+                + QLocale().formattedDataSize(freeBytes) + "\n\n";
+    }
+
+    QMessageBox::StandardButton reply = QMessageBox::question(
         this,
-        "Settings Error",
-        "Could not save the vault location."
+        "Change Backup Destination?",
+        detail
+            + "Changing the destination does not move your existing backup data.\n"
+              "Your current backups will stay in:\n"
+            + currentRoot
+            + "\n\nDo you want to continue?",
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No
     );
-    return;
-}
+
+    if (reply != QMessageBox::Yes) {
+        return;
+    }
+
+    if (!vaultSettings.setVaultRoot(cleanSelected)) {
+        qCritical() << "Could not save the vault location:"
+                    << cleanSelected << vaultSettings.lastError();
+
+        QMessageBox::critical(
+            this,
+            "Settings Error",
+            vaultSettings.lastError().isEmpty()
+                ? QString("Could not save the backup destination.")
+                : vaultSettings.lastError()
+        );
+        return;
+    }
+
+    qInfo() << "Backup destination changed to:" << cleanSelected;
 
     updateVaultLocation();
     refreshSnapshotHistory();
 
     statusBar()->showMessage(
-        "Vault location updated successfully.",
+        "Backup destination updated successfully.",
+        5000
+    );
+}
+
+void MainWindow::resetVaultFolder()
+{
+    if (!confirmVaultChangeAllowed()) {
+        return;
+    }
+
+    if (!vaultSettings.isCustomRoot()) {
+        return;
+    }
+
+    QMessageBox::StandardButton reply = QMessageBox::question(
+        this,
+        "Use Default Location?",
+        "BackupVault will go back to its default location:\n"
+            + vaultSettings.defaultVaultRoot()
+            + "\n\nYour backups in the current location are not moved or deleted.\n\n"
+              "Do you want to continue?",
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No
+    );
+
+    if (reply != QMessageBox::Yes) {
+        return;
+    }
+
+    if (!vaultSettings.resetToDefault()) {
+        qCritical() << "Could not restore default vault location:"
+                    << vaultSettings.lastError();
+
+        QMessageBox::critical(
+            this,
+            "Settings Error",
+            vaultSettings.lastError()
+        );
+        return;
+    }
+
+    qInfo() << "Backup destination reset to default.";
+
+    updateVaultLocation();
+    refreshSnapshotHistory();
+
+    statusBar()->showMessage(
+        "Default backup destination restored.",
         5000
     );
 }
@@ -909,6 +1079,24 @@ void MainWindow::startBackup()
 
     // Get vault location.
     const QString vaultRoot = vaultSettings.vaultRoot();
+
+    // Make sure the destination is still usable (drive unplugged, permissions
+    // changed, ...) before any work starts.
+    const DestinationCheck destinationCheck =
+        vaultSettings.validateDestination(vaultRoot);
+
+    if (!destinationCheck.ok) {
+        qWarning() << "Backup destination unusable:" << vaultRoot
+                   << "-" << destinationCheck.message;
+
+        QMessageBox::warning(
+            this,
+            "Backup Destination Unavailable",
+            destinationCheck.message
+                + "\n\nPlease choose a different backup destination."
+        );
+        return;
+    }
 
     // Validate selected paths.
     if (selectedPaths.isEmpty()) {
@@ -934,6 +1122,8 @@ void MainWindow::startBackup()
         << "Vault:" << vaultRoot;
     // Prepare GUI.
 startBackupButton->setEnabled(false);
+chooseVaultButton->setEnabled(false);
+resetVaultButton->setEnabled(false);
 backupProgressBar->setValue(0);
 
 backupStatusLabel->setText("Status: Running");
@@ -1171,6 +1361,7 @@ guard->statusBar()->showMessage(
             }
 
             startBackupButton->setEnabled(true);
+            updateVaultLocation();
 
             thread->deleteLater();
         }

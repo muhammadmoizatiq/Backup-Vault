@@ -26,6 +26,8 @@ public:
 private:
     void startBackup();
     void chooseVaultFolder();
+    void resetVaultFolder();
+    bool confirmVaultChangeAllowed();
 
     void setupUi();
     void setupStyles();
@@ -38,6 +40,7 @@ private:
 
     QLabel *vaultPathLabel;
     QPushButton *chooseVaultButton;
+    QPushButton *resetVaultButton;
 
   // Backup integration
 FileSelectionWidget *fileSelectionWidget;
