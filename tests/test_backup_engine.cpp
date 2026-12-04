@@ -606,6 +606,101 @@ void testMultipleFileAndFolderSelectionWithProgress()
     }
 }
 
+void testSnapshotNamingAndDuplicateNames()
+{
+    QTemporaryDir temp;
+
+    if (!temp.isValid()) {
+        check(false, "Snapshot naming temporary directory");
+        return;
+    }
+
+    const QString source = temp.filePath("source");
+    const QString vault = temp.filePath("vault");
+
+    makeDirectory(source);
+
+    if (!writeFile(source + "/data.txt", QByteArray("snapshot data"))) {
+        check(false, "Create snapshot naming test file");
+        return;
+    }
+
+    DatabaseManager database(vault);
+
+    if (!database.open().isOk()) {
+        check(false, "Open database for snapshot naming test");
+        return;
+    }
+
+    ChunkStorage storage(vault);
+    ChunkIndex index(database);
+    BackupEngine engine(vault, database, storage, index);
+
+    BackupRequest firstRequest;
+    firstRequest.sourcePath = source;
+    firstRequest.snapshotName = "  Monthly backup  ";
+
+    auto firstResult = engine.createBackup(firstRequest);
+
+    check(firstResult.isOk(),
+          "Create snapshot with surrounding whitespace in its name");
+
+    if (!firstResult.isOk())
+        return;
+
+    auto firstSnapshots = database.getSnapshots();
+
+    check(firstSnapshots.isOk() &&
+          firstSnapshots.value().size() == 1 &&
+          firstSnapshots.value()[0].name == "Monthly backup",
+          "Snapshot name is trimmed before storage");
+
+    if (!firstSnapshots.isOk() || firstSnapshots.value().size() != 1)
+        return;
+
+    const std::int64_t firstId = firstSnapshots.value()[0].id;
+
+    BackupRequest secondRequest;
+    secondRequest.sourcePath = source;
+    secondRequest.snapshotName = "Monthly backup";
+
+    auto secondResult = engine.createBackup(secondRequest);
+
+    check(secondResult.isOk(),
+          "Allow another snapshot with the same name");
+
+    if (!secondResult.isOk())
+        return;
+
+    auto snapshots = database.getSnapshots();
+
+    check(snapshots.isOk(),
+          "Retrieve snapshots with duplicate names");
+
+    if (!snapshots.isOk())
+        return;
+
+    check(snapshots.value().size() == 2,
+          "Keep both snapshots in snapshot history");
+
+    if (snapshots.value().size() == 2) {
+        check(snapshots.value()[0].id != snapshots.value()[1].id,
+              "Snapshots with identical names have different IDs");
+
+        check(snapshots.value()[0].name == "Monthly backup" &&
+              snapshots.value()[1].name == "Monthly backup",
+              "Both snapshots retain the same display name");
+
+        check(!snapshots.value()[0].createdAt.isEmpty() &&
+              !snapshots.value()[1].createdAt.isEmpty(),
+              "Both snapshots retain their creation timestamps");
+
+        check(snapshots.value()[0].id != firstId &&
+              snapshots.value()[1].id == firstId,
+              "Newest duplicate snapshot appears first");
+    }
+}
+
 void testMultipleSourceCollisionsRejected()
 {
     QTemporaryDir temp;
@@ -954,6 +1049,7 @@ int main(int argc, char *argv[])
     testUnreadableSubdirectoryRejected();
     testTransactionRollback();
     testMultipleFileAndFolderSelectionWithProgress();
+    testSnapshotNamingAndDuplicateNames();
     testMultipleSourceCollisionsRejected();
     testEngineRejectsCrossThreadUse();
     testRollbackPreservesPreviouslyReferencedChunks();
