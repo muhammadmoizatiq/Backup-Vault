@@ -240,7 +240,11 @@ The exact transaction sequence and recovery behavior for failures between filesy
 - Directories are stored as entries, even when they contain no files.
 - Symbolic links are skipped and produce a warning.
 - Chunk size is 65,536 bytes.
-- The vault root is configurable (planned follow-up: BV-18).
+- The vault root (backup destination) is configurable (BV-18) through `VaultSettings` and is stored in `QSettings` under `vault/root`.
+- A new destination is validated before it is saved: it must be an absolute path, not a drive root, not a symbolic link, a folder (existing or creatable) that passes a real write test, and not nested inside the current vault (or the other way round).
+- Changing the destination does not move existing backup data. Pointing at a folder that already holds `storage/backups/vault.db` reuses that vault.
+- The destination cannot be changed while a backup is running, and it is validated again right before each backup starts.
+- "Use default" removes the saved value so the default location is used again.
 - The real application default should be outside the source-code repository.
 - The database is stored at `storage/backups/vault.db` relative to the configured vault root.
 - Chunk files are stored under `chunks/` relative to the configured vault root.

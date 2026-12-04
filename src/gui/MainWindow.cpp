@@ -1,11 +1,18 @@
+#include <QDebug>
 #include <QPointer>
 #include <algorithm>
 #include "core/BackupEngine.h"
 #include "database/DatabaseManager.h"
 #include "storage/ChunkStorage.h"
 #include "core/ChunkIndex.h"
+#include <QListWidget>
+#include <QListWidgetItem>
+#include <QDateTime>
+#include <QTimer>
+#include <QStyle>
 
 #include <QScrollArea>
+#include <QStackedWidget>
 #include <QThread>
 #include <QMetaObject>
 
@@ -16,7 +23,9 @@
 #include "gui/FileSelectionWidget.h"
 
 #include <QFileDialog>
+#include <QDir>
 #include <QFileInfo>
+#include <QLocale>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -32,10 +41,21 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent),
       vaultPathLabel(nullptr),
       chooseVaultButton(nullptr),
+      resetVaultButton(nullptr),
       fileSelectionWidget(nullptr),
       snapshotNameInput(nullptr),
       startBackupButton(nullptr),
-      backupProgressBar(nullptr),
+backupProgressBar(nullptr),
+backupStatusLabel(nullptr),
+backupCurrentFileLabel(nullptr),
+backupFilesLabel(nullptr),
+backupBytesLabel(nullptr),
+            snapshotListWidget(nullptr),
+      snapshotFilesWidget(nullptr),
+      refreshSnapshotsButton(nullptr),
+      pageStack(nullptr),
+      dashboardButton(nullptr),
+      backupsButton(nullptr),
       backupThread(nullptr)
 {
     setupUi();
@@ -89,13 +109,15 @@ void MainWindow::setupUi()
     navigationLabel->setObjectName("sectionLabel");
     sidebarLayout->addWidget(navigationLabel);
 
-    QLabel *dashboardLabel = new QLabel("▣   Dashboard");
-    dashboardLabel->setObjectName("activeNavigation");
-    sidebarLayout->addWidget(dashboardLabel);
+    dashboardButton = new QPushButton("Dashboard");
+dashboardButton->setObjectName("activeNavigation");
+dashboardButton->setCursor(Qt::PointingHandCursor);
+sidebarLayout->addWidget(dashboardButton);
 
-    QLabel *backupLabel = new QLabel("▤   Backups");
-    backupLabel->setObjectName("navigationLabel");
-    sidebarLayout->addWidget(backupLabel);
+backupsButton = new QPushButton("Backups");
+backupsButton->setObjectName("navigationLabel");
+backupsButton->setCursor(Qt::PointingHandCursor);
+sidebarLayout->addWidget(backupsButton);
 
     QLabel *restoreLabel = new QLabel("↻   Restore");
     restoreLabel->setObjectName("navigationLabel");
@@ -118,7 +140,7 @@ void MainWindow::setupUi()
 
     QVBoxLayout *contentLayout = new QVBoxLayout(content);
     contentLayout->setContentsMargins(32, 24, 32, 20);   // was 36, 30, 36, 26
-contentLayout->setSpacing(16);
+    contentLayout->setSpacing(16);
 
     // Header
     QHBoxLayout *headerLayout = new QHBoxLayout;
@@ -195,7 +217,15 @@ contentLayout->setSpacing(16);
     chooseVaultButton->setObjectName("primaryButton");
     chooseVaultButton->setCursor(Qt::PointingHandCursor);
 
+    resetVaultButton = new QPushButton("Use default");
+    resetVaultButton->setObjectName("secondaryButton");
+    resetVaultButton->setCursor(Qt::PointingHandCursor);
+    resetVaultButton->setToolTip(
+        "Go back to the default backup location."
+    );
+
     vaultPathLayout->addWidget(vaultPathLabel, 1);
+    vaultPathLayout->addWidget(resetVaultButton);
     vaultPathLayout->addWidget(chooseVaultButton);
 
     vaultLayout->addWidget(vaultHeading);
@@ -210,7 +240,7 @@ contentLayout->setSpacing(16);
 
     QVBoxLayout *selectionLayout = new QVBoxLayout(selectionCard);
     selectionLayout->setContentsMargins(22, 16, 22, 16);
-selectionLayout->setSpacing(10);
+    selectionLayout->setSpacing(10);
 
     QLabel *selectionHeading = new QLabel("Backup sources");
     selectionHeading->setObjectName("cardTitle");
@@ -248,8 +278,87 @@ selectionLayout->setSpacing(10);
     backupProgressBar->setTextVisible(true);
 
     selectionLayout->addWidget(backupProgressBar);
+    // Backup progress information
+backupStatusLabel = new QLabel("Status: Ready");
+backupCurrentFileLabel = new QLabel("Current file: None");
+backupFilesLabel = new QLabel("Files: 0 / 0");
+backupBytesLabel = new QLabel("Data: 0 B / 0 B");
+
+backupStatusLabel->setObjectName("cardDescription");
+backupCurrentFileLabel->setObjectName("cardDescription");
+backupFilesLabel->setObjectName("cardDescription");
+backupBytesLabel->setObjectName("cardDescription");
+
+selectionLayout->addWidget(backupStatusLabel);
+selectionLayout->addWidget(backupCurrentFileLabel);
+selectionLayout->addWidget(backupFilesLabel);
+selectionLayout->addWidget(backupBytesLabel);
 
     contentLayout->addWidget(selectionCard, 1);
+
+    // Snapshot History card
+    QFrame *historyCard = new QFrame;
+    historyCard->setObjectName("card");
+
+    QVBoxLayout *historyLayout = new QVBoxLayout(historyCard);
+
+    QLabel *historyTitle = new QLabel("Snapshot History");
+    historyTitle->setObjectName("cardTitle");
+
+    QLabel *historyDescription = new QLabel(
+        "View your previous backups and their contents."
+    );
+    historyDescription->setObjectName("cardDescription");
+
+    refreshSnapshotsButton = new QPushButton("Refresh History");
+
+    snapshotListWidget = new QListWidget;
+    snapshotListWidget->setMinimumHeight(140);
+
+    QLabel *contentsTitle = new QLabel("Snapshot Contents");
+    contentsTitle->setObjectName("cardTitle");
+
+    snapshotFilesWidget = new QListWidget;
+    snapshotFilesWidget->setMinimumHeight(140);
+
+    historyLayout->addWidget(historyTitle);
+    historyLayout->addWidget(historyDescription);
+    historyLayout->addWidget(refreshSnapshotsButton);
+    historyLayout->addWidget(snapshotListWidget);
+    historyLayout->addWidget(contentsTitle);
+    historyLayout->addWidget(snapshotFilesWidget);
+
+    // ---------------- Backups page ----------------
+
+QWidget *backupsPage = new QWidget;
+backupsPage->setObjectName("content");
+
+QVBoxLayout *backupsLayout = new QVBoxLayout(backupsPage);
+backupsLayout->setContentsMargins(32, 24, 32, 20);
+backupsLayout->setSpacing(16);
+
+// Page heading
+QLabel *backupsTitle = new QLabel("Backups");
+backupsTitle->setObjectName("pageTitle");
+
+QLabel *backupsSubtitle = new QLabel(
+    "Browse your previous backups and explore their contents."
+);
+backupsSubtitle->setObjectName("pageSubtitle");
+
+backupsLayout->addWidget(backupsTitle);
+backupsLayout->addWidget(backupsSubtitle);
+
+// Move the existing history card to this page
+backupsLayout->addWidget(historyCard);
+backupsLayout->addStretch();
+
+// Create page navigation container
+pageStack = new QStackedWidget;
+pageStack->addWidget(content);
+pageStack->addWidget(backupsPage);
+
+pageStack->setCurrentWidget(content);
 
     // Scroll area: content is never squeezed when the window is short
     QScrollArea *scrollArea = new QScrollArea;
@@ -257,7 +366,7 @@ selectionLayout->setSpacing(10);
     scrollArea->setWidgetResizable(true);
     scrollArea->setFrameShape(QFrame::NoFrame);
     scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scrollArea->setWidget(content);
+    scrollArea->setWidget(pageStack);
 
     windowLayout->addWidget(sidebar);
     windowLayout->addWidget(scrollArea, 1);
@@ -270,11 +379,80 @@ selectionLayout->setSpacing(10);
     );
 
     connect(
+        resetVaultButton,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::resetVaultFolder
+    );
+
+    connect(
         startBackupButton,
         &QPushButton::clicked,
         this,
         &MainWindow::startBackup
     );
+
+    connect(
+        refreshSnapshotsButton,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::refreshSnapshotHistory
+    );
+
+    // Dashboard navigation
+connect(
+    dashboardButton,
+    &QPushButton::clicked,
+    this,
+    [this]()
+    {
+        pageStack->setCurrentIndex(0);
+
+        dashboardButton->setObjectName("activeNavigation");
+        backupsButton->setObjectName("navigationLabel");
+
+        dashboardButton->style()->unpolish(dashboardButton);
+        dashboardButton->style()->polish(dashboardButton);
+
+        backupsButton->style()->unpolish(backupsButton);
+        backupsButton->style()->polish(backupsButton);
+    }
+);
+
+// Backups navigation
+connect(
+    backupsButton,
+    &QPushButton::clicked,
+    this,
+    [this]()
+    {
+        pageStack->setCurrentIndex(1);
+
+        dashboardButton->setObjectName("navigationLabel");
+        backupsButton->setObjectName("activeNavigation");
+
+        dashboardButton->style()->unpolish(dashboardButton);
+        dashboardButton->style()->polish(dashboardButton);
+
+        backupsButton->style()->unpolish(backupsButton);
+        backupsButton->style()->polish(backupsButton);
+
+        refreshSnapshotHistory();
+    }
+);
+
+    connect(
+        snapshotListWidget,
+        &QListWidget::currentItemChanged,
+        this,
+        [this](QListWidgetItem *current, QListWidgetItem *)
+        {
+            Q_UNUSED(current);
+            showSelectedSnapshotFiles();
+        }
+    );
+
+    refreshSnapshotHistory();
 
     statusBar()->showMessage("Ready");
 }
@@ -319,7 +497,7 @@ void MainWindow::setupStyles()
             font-weight: 700;
         }
 
-        QLabel#activeNavigation {
+        QPushButton#activeNavigation {
             background-color: #29466B;
             color: #FFFFFF;
             padding: 12px;
@@ -328,12 +506,18 @@ void MainWindow::setupStyles()
             font-weight: 600;
         }
 
-        QLabel#navigationLabel {
+        QPushButton#navigationLabel,
+QLabel#navigationLabel {
             color: #B6C4D6;
             padding: 11px;
             font-size: 13px;
         }
 
+        QPushButton#navigationLabel:hover {
+    background-color: #29466B;
+    color: #FFFFFF;
+    border-radius: 7px;
+}
         QLabel#versionLabel {
             color: #8295AF;
             font-size: 10px;
@@ -425,6 +609,25 @@ void MainWindow::setupStyles()
             color: #EEF3FA;
         }
 
+        QPushButton#secondaryButton {
+            background-color: #FFFFFF;
+            color: #2869B2;
+            border: 1px solid #2869B2;
+            border-radius: 6px;
+            padding: 10px 16px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        QPushButton#secondaryButton:hover {
+            background-color: #EEF3FA;
+        }
+
+        QPushButton#secondaryButton:disabled {
+            color: #A9BDD6;
+            border-color: #A9BDD6;
+        }
+
         QListWidget {
             background-color: #F8FAFD;
             border: 1px solid #E4EAF2;
@@ -507,18 +710,215 @@ void MainWindow::setupStyles()
     )");
 }
 
+void MainWindow::refreshSnapshotHistory()
+{
+    snapshotListWidget->clear();
+    snapshotFilesWidget->clear();
+
+    DatabaseManager database(vaultSettings.vaultRoot());
+
+    Status openStatus = database.open();
+
+    if (!openStatus.isOk()) {
+    qWarning() << "Could not open backup database while refreshing snapshot history:"
+               << openStatus.message();
+
+    snapshotListWidget->addItem("Could not open backup database.");
+    statusBar()->showMessage(openStatus.message());
+    return;
+}
+
+    auto result = database.getSnapshots();
+
+    if (!result.isOk()) {
+    qWarning() << "Could not load snapshot history:"
+               << result.message();
+
+    snapshotListWidget->addItem("Could not load snapshot history.");
+    statusBar()->showMessage(result.message());
+    return;
+}
+
+    const auto &snapshots = result.value();
+
+    if (snapshots.empty()) {
+        snapshotListWidget->addItem(
+            "No completed backups found."
+        );
+        return;
+    }
+
+    for (const auto &snapshot : snapshots) {
+        QString snapshotName = snapshot.name;
+
+        if (snapshotName.isEmpty()) {
+            snapshotName = QString("Snapshot #%1")
+                .arg(static_cast<qlonglong>(snapshot.id));
+        }
+
+        QDateTime dateTime = QDateTime::fromString(
+            snapshot.createdAt,
+            Qt::ISODateWithMs
+        );
+
+        if (!dateTime.isValid()) {
+            dateTime = QDateTime::fromString(
+                snapshot.createdAt,
+                Qt::ISODate
+            );
+        }
+
+        QString dateText = dateTime.isValid()
+            ? dateTime.toLocalTime().toString("dd MMM yyyy, hh:mm AP")
+            : snapshot.createdAt;
+
+        QString displayText = QString("%1\n%2")
+            .arg(snapshotName)
+            .arg(dateText);
+
+        QListWidgetItem *item = new QListWidgetItem(displayText);
+
+        item->setData(
+            Qt::UserRole,
+            QVariant::fromValue(static_cast<qlonglong>(snapshot.id))
+        );
+
+        snapshotListWidget->addItem(item);
+    }
+
+    statusBar()->showMessage(
+        QString("Loaded %1 completed backup(s).")
+            .arg(snapshots.size()),
+        5000
+    );
+}
+void MainWindow::showSelectedSnapshotFiles()
+{
+    snapshotFilesWidget->clear();
+
+    QListWidgetItem *selectedItem =
+        snapshotListWidget->currentItem();
+
+    if (selectedItem == nullptr) {
+        return;
+    }
+
+    const qlonglong snapshotId =
+        selectedItem->data(Qt::UserRole).toLongLong();
+
+    DatabaseManager database(vaultSettings.vaultRoot());
+
+    Status openStatus = database.open();
+
+    if (!openStatus.isOk()) {
+    qWarning() << "Could not open backup database while loading snapshot files:"
+               << openStatus.message();
+
+    QMessageBox::warning(this, "Database Error",
+                         "Could not open backup database.");
+    return;
+}
+
+    auto result = database.getSnapshotFiles(snapshotId);
+
+   if (!result.isOk()) {
+    qWarning() << "Could not load snapshot contents:"
+               << result.status().message();
+
+    QMessageBox::warning(this, "Database Error",
+                         "Could not load snapshot contents.");
+    statusBar()->showMessage(result.message());
+    return;
+}
+
+    const auto &entries = result.value();
+
+    if (entries.empty()) {
+        snapshotFilesWidget->addItem(
+            "This snapshot contains no files or folders."
+        );
+        return;
+    }
+
+    for (const auto &entry : entries) {
+        QString displayText;
+
+        if (entry.entryType == "directory") {
+            displayText = QString("[Folder] %1")
+                .arg(entry.relativePath);
+        } else {
+            displayText = QString("[File] %1  (%2 bytes)")
+                .arg(entry.relativePath)
+                .arg(static_cast<qulonglong>(entry.fileSize));
+        }
+
+        snapshotFilesWidget->addItem(displayText);
+    }
+}
+
 void MainWindow::updateVaultLocation()
 {
     const QString path = vaultSettings.vaultRoot();
-    vaultPathLabel->setText(path);
+
+    QString text = path;
+
+    if (!vaultSettings.isCustomRoot()) {
+        text += "  (default location)";
+    }
+
+    const qint64 freeBytes = VaultSettings::freeSpaceBytes(path);
+
+    if (freeBytes >= 0) {
+        text += "\nFree space: " + QLocale().formattedDataSize(freeBytes);
+    }
+
+    vaultPathLabel->setText(text);
+    vaultPathLabel->setToolTip(path);
+
+    resetVaultButton->setEnabled(
+        vaultSettings.isCustomRoot() && backupThread == nullptr
+    );
+    chooseVaultButton->setEnabled(backupThread == nullptr);
+}
+
+bool MainWindow::confirmVaultChangeAllowed()
+{
+    if (backupThread == nullptr) {
+        return true;
+    }
+
+    QMessageBox::information(
+        this,
+        "Backup In Progress",
+        "The backup destination cannot be changed while a backup is running. "
+        "Please wait for the backup to finish."
+    );
+
+    return false;
 }
 
 void MainWindow::chooseVaultFolder()
 {
+    if (!confirmVaultChangeAllowed()) {
+        return;
+    }
+
+    const QString currentRoot = vaultSettings.vaultRoot();
+
+    // Start the dialog in the current vault, or its nearest existing parent.
+    QString startDir = currentRoot;
+    while (!QFileInfo::exists(startDir) && !QFileInfo(startDir).isRoot()) {
+        const QString parent = QFileInfo(startDir).absolutePath();
+        if (parent == startDir) {
+            break;
+        }
+        startDir = parent;
+    }
+
     const QString selectedPath = QFileDialog::getExistingDirectory(
         this,
         "Choose BackupVault Storage Location",
-        vaultSettings.vaultRoot(),
+        startDir,
         QFileDialog::ShowDirsOnly
     );
 
@@ -526,28 +926,63 @@ void MainWindow::chooseVaultFolder()
         return;
     }
 
-    const QFileInfo directoryInfo(selectedPath);
+    const QString cleanSelected = QDir::cleanPath(selectedPath);
 
-    if (!directoryInfo.isDir() || !directoryInfo.isWritable()) {
-        QMessageBox::warning(
-            this,
-            "Invalid Vault Location",
-            "Please select an existing writable directory."
+    if (cleanSelected == currentRoot) {
+        statusBar()->showMessage(
+            "That is already the backup destination.",
+            5000
         );
         return;
     }
-    // Ask for confirmation before changing the vault location.
-if (selectedPath != vaultSettings.vaultRoot()) {
+
+    // Validate: absolute, a real writable folder, not nested in the vault.
+    const DestinationCheck check =
+        vaultSettings.validateDestination(cleanSelected);
+
+    if (!check.ok) {
+        qWarning() << "Rejected backup destination:" << cleanSelected
+                   << "-" << check.message;
+
+        QMessageBox::warning(
+            this,
+            "Invalid Backup Destination",
+            check.message
+        );
+        return;
+    }
+
+    // Describe what the user is about to choose.
+    QString detail;
+
+    if (VaultSettings::containsVault(cleanSelected)) {
+        detail =
+            "An existing BackupVault was found in the selected folder. "
+            "Its snapshots will be used.\n\n";
+    } else if (!VaultSettings::isEmptyOrMissing(cleanSelected)) {
+        detail =
+            "The selected folder is not empty and is not a BackupVault. "
+            "BackupVault will add its own files (chunks, storage) next to "
+            "your existing files. A new empty folder is recommended.\n\n";
+    } else {
+        detail =
+            "A new, empty vault will be created in the selected folder.\n\n";
+    }
+
+    const qint64 freeBytes = VaultSettings::freeSpaceBytes(cleanSelected);
+    if (freeBytes >= 0) {
+        detail += "Free space there: "
+                + QLocale().formattedDataSize(freeBytes) + "\n\n";
+    }
 
     QMessageBox::StandardButton reply = QMessageBox::question(
         this,
-        "Change Vault Location?",
-        "Changing the vault location does not move your existing backup data.\n\n"
-        "Your current database and backup chunks will remain in:\n"
-        + vaultSettings.vaultRoot()
-        + "\n\nThe new location will be used as a separate vault. "
-          "Your existing snapshots will not automatically appear there.\n\n"
-          "Do you want to continue?",
+        "Change Backup Destination?",
+        detail
+            + "Changing the destination does not move your existing backup data.\n"
+              "Your current backups will stay in:\n"
+            + currentRoot
+            + "\n\nDo you want to continue?",
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::No
     );
@@ -555,21 +990,76 @@ if (selectedPath != vaultSettings.vaultRoot()) {
     if (reply != QMessageBox::Yes) {
         return;
     }
-}
 
-    if (!vaultSettings.setVaultRoot(selectedPath)) {
+    if (!vaultSettings.setVaultRoot(cleanSelected)) {
+        qCritical() << "Could not save the vault location:"
+                    << cleanSelected << vaultSettings.lastError();
+
         QMessageBox::critical(
             this,
             "Settings Error",
-            "Could not save the vault location."
+            vaultSettings.lastError().isEmpty()
+                ? QString("Could not save the backup destination.")
+                : vaultSettings.lastError()
         );
         return;
     }
 
+    qInfo() << "Backup destination changed to:" << cleanSelected;
+
     updateVaultLocation();
+    refreshSnapshotHistory();
 
     statusBar()->showMessage(
-        "Vault location updated successfully.",
+        "Backup destination updated successfully.",
+        5000
+    );
+}
+
+void MainWindow::resetVaultFolder()
+{
+    if (!confirmVaultChangeAllowed()) {
+        return;
+    }
+
+    if (!vaultSettings.isCustomRoot()) {
+        return;
+    }
+
+    QMessageBox::StandardButton reply = QMessageBox::question(
+        this,
+        "Use Default Location?",
+        "BackupVault will go back to its default location:\n"
+            + vaultSettings.defaultVaultRoot()
+            + "\n\nYour backups in the current location are not moved or deleted.\n\n"
+              "Do you want to continue?",
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No
+    );
+
+    if (reply != QMessageBox::Yes) {
+        return;
+    }
+
+    if (!vaultSettings.resetToDefault()) {
+        qCritical() << "Could not restore default vault location:"
+                    << vaultSettings.lastError();
+
+        QMessageBox::critical(
+            this,
+            "Settings Error",
+            vaultSettings.lastError()
+        );
+        return;
+    }
+
+    qInfo() << "Backup destination reset to default.";
+
+    updateVaultLocation();
+    refreshSnapshotHistory();
+
+    statusBar()->showMessage(
+        "Default backup destination restored.",
         5000
     );
 }
@@ -590,6 +1080,24 @@ void MainWindow::startBackup()
     // Get vault location.
     const QString vaultRoot = vaultSettings.vaultRoot();
 
+    // Make sure the destination is still usable (drive unplugged, permissions
+    // changed, ...) before any work starts.
+    const DestinationCheck destinationCheck =
+        vaultSettings.validateDestination(vaultRoot);
+
+    if (!destinationCheck.ok) {
+        qWarning() << "Backup destination unusable:" << vaultRoot
+                   << "-" << destinationCheck.message;
+
+        QMessageBox::warning(
+            this,
+            "Backup Destination Unavailable",
+            destinationCheck.message
+                + "\n\nPlease choose a different backup destination."
+        );
+        return;
+    }
+
     // Validate selected paths.
     if (selectedPaths.isEmpty()) {
         QMessageBox::warning(
@@ -609,11 +1117,21 @@ void MainWindow::startBackup()
         );
         return;
     }
-
+    qInfo() << "User started backup. Snapshot:" << snapshotName
+        << "Sources:" << selectedPaths.size()
+        << "Vault:" << vaultRoot;
     // Prepare GUI.
-    startBackupButton->setEnabled(false);
-    backupProgressBar->setValue(0);
-    statusBar()->showMessage("Backup started...");
+startBackupButton->setEnabled(false);
+chooseVaultButton->setEnabled(false);
+resetVaultButton->setEnabled(false);
+backupProgressBar->setValue(0);
+
+backupStatusLabel->setText("Status: Running");
+backupCurrentFileLabel->setText("Current file: Preparing...");
+backupFilesLabel->setText("Files: 0 / 0");
+backupBytesLabel->setText("Data: 0 / 0 bytes");
+
+statusBar()->showMessage("Backup started...");
 
     QPointer<MainWindow> guard(this);
 
@@ -628,12 +1146,17 @@ void MainWindow::startBackup()
 
             if (!openStatus.isOk()) {
                 const QString errorMessage = openStatus.message();
+                qCritical() << "Backup worker could not open database:"
+            << errorMessage;
 
                 QMetaObject::invokeMethod(
                     guard.data(),
                     [guard, errorMessage]()
                     {
                         if (!guard) return;
+
+                        guard->backupStatusLabel->setText("Status: Failed");
+guard->backupCurrentFileLabel->setText("Current file: None");
 
                         QMessageBox::critical(
                             guard.data(),
@@ -668,51 +1191,84 @@ void MainWindow::startBackup()
             // Start backup.
             auto result = engine.createBackup(
                 request,
-                [guard](const BackupProgress &progress)
-                {
-                    int percentage = 0;
 
-                    if (progress.totalBytes > 0) {
-                        percentage = static_cast<int>(
-                            (static_cast<double>(progress.bytesProcessed) /
-                             static_cast<double>(progress.totalBytes)) * 100.0
-                        );
-                    }
-                    else if (progress.totalFiles > 0) {
-                        percentage = static_cast<int>(
-                            (static_cast<double>(progress.filesCompleted) /
-                             static_cast<double>(progress.totalFiles)) * 100.0
-                        );
-                    }
+[guard](const BackupProgress &progress)
+{
+    int percentage = 0;
 
-                    percentage = std::clamp(percentage, 0, 100);
+    if (progress.totalBytes > 0) {
+        percentage = static_cast<int>(
+            (static_cast<double>(progress.bytesProcessed) /
+             static_cast<double>(progress.totalBytes)) * 100.0
+        );
+    }
+    else if (progress.totalFiles > 0) {
+        percentage = static_cast<int>(
+            (static_cast<double>(progress.filesCompleted) /
+             static_cast<double>(progress.totalFiles)) * 100.0
+        );
+    }
 
-                    const QString currentPath = progress.currentPath;
+    percentage = std::clamp(percentage, 0, 100);
 
-                    if (!guard) return;
+    const QString currentPath = progress.currentPath;
+    const qulonglong filesCompleted =
+        static_cast<qulonglong>(progress.filesCompleted);
+    const qulonglong totalFiles =
+        static_cast<qulonglong>(progress.totalFiles);
+    const qulonglong bytesProcessed =
+        static_cast<qulonglong>(progress.bytesProcessed);
+    const qulonglong totalBytes =
+        static_cast<qulonglong>(progress.totalBytes);
 
-                    QMetaObject::invokeMethod(
-                        guard.data(),
-                        [guard, percentage, currentPath]()
-                        {
-                            if (!guard) return;
+    if (!guard) return;
 
-                            guard->backupProgressBar->setValue(percentage);
+    QMetaObject::invokeMethod(
+        guard.data(),
+        [guard, percentage, currentPath,
+         filesCompleted, totalFiles,
+         bytesProcessed, totalBytes]()
+        {
+            if (!guard) return;
 
-                            guard->statusBar()->showMessage(
-                                currentPath.isEmpty()
-                                    ? "Backing up..."
-                                    : "Backing up: " + currentPath
-                            );
-                        },
-                        Qt::QueuedConnection
-                    );
-                }
+            guard->backupProgressBar->setValue(percentage);
+
+            guard->backupStatusLabel->setText("Status: Running");
+
+            guard->backupCurrentFileLabel->setText(
+                currentPath.isEmpty()
+                    ? "Current file: Preparing..."
+                    : "Current file: " + currentPath
+            );
+
+            guard->backupFilesLabel->setText(
+                QString("Files: %1 / %2")
+                    .arg(filesCompleted)
+                    .arg(totalFiles)
+            );
+
+            guard->backupBytesLabel->setText(
+                QString("Data: %1 / %2 bytes")
+                    .arg(bytesProcessed)
+                    .arg(totalBytes)
+            );
+
+            guard->statusBar()->showMessage(
+                currentPath.isEmpty()
+                    ? "Backing up..."
+                    : "Backing up: " + currentPath
+            );
+        },
+        Qt::QueuedConnection
+    );
+}
+
             );
 
             // Handle backup failure.
             if (!result.isOk()) {
                 const QString errorMessage = result.message();
+                qCritical() << "Backup operation failed:" << errorMessage;
 
                 QMetaObject::invokeMethod(
                     guard.data(),
@@ -720,6 +1276,8 @@ void MainWindow::startBackup()
                     {
                         if (!guard) return;
 
+                        guard->backupStatusLabel->setText("Status: Failed");
+guard->backupCurrentFileLabel->setText("Current file: None");
                         QMessageBox::critical(
                             guard.data(),
                             "Backup Failed",
@@ -751,16 +1309,32 @@ void MainWindow::startBackup()
 
             QMetaObject::invokeMethod(
                 guard.data(),
-                [guard, successMessage]()
+                [guard, successMessage, selectedPaths]()
                 {
                     if (!guard) return;
 
-                    guard->backupProgressBar->setValue(100);
+                   guard->backupProgressBar->setValue(100);
 
-                    guard->statusBar()->showMessage(
-                        "Backup completed successfully.",
-                        5000
-                    );
+guard->backupStatusLabel->setText("Status: Completed");
+guard->backupCurrentFileLabel->setText("Current file: None");
+
+// Mark successfully backed-up files and folders.
+guard->fileSelectionWidget->markPathsBackedUp(selectedPaths);
+
+guard->refreshSnapshotHistory();
+
+// Reset progress bar after 3 seconds.
+QTimer::singleShot(3000, guard.data(), [guard]()
+{
+    if (!guard) return;
+
+    guard->backupProgressBar->setValue(0);
+});
+
+guard->statusBar()->showMessage(
+    "Backup completed successfully.",
+    5000
+);
 
                     QMessageBox::information(
                         guard.data(),
@@ -787,6 +1361,7 @@ void MainWindow::startBackup()
             }
 
             startBackupButton->setEnabled(true);
+            updateVaultLocation();
 
             thread->deleteLater();
         }
