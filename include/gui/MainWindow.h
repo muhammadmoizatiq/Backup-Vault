@@ -41,6 +41,9 @@ private:
     void showSelectedSnapshotFiles();
     void refreshComparisonSnapshots();
     void compareSnapshots();
+    void refreshRestoreSnapshots();
+    void chooseRestoreDestination();
+    void startRestore();
 
     VaultSettings vaultSettings;
 
@@ -94,10 +97,21 @@ QLabel *backupBytesLabel;
 QStackedWidget *pageStack;
 QPushButton *dashboardButton;
 QPushButton *backupsButton;
+QPushButton *restoreButton;
 
     // Background backup thread
     QThread *backupThread;
     QThread *comparisonThread;
+
+    // Restore GUI and background worker
+    QComboBox *restoreSnapshotCombo;
+    QLineEdit *restoreDestinationInput;
+    QPushButton *browseRestoreDestinationButton;
+    QPushButton *startRestoreButton;
+    QProgressBar *restoreProgressBar;
+    QLabel *restoreStatusLabel;
+    QLabel *restoreSummaryLabel;
+    QThread *restoreThread;
 };
 
 }
