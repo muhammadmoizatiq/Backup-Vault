@@ -6,6 +6,9 @@
 #include "storage/ChunkStorage.h"
 #include "storage/BackupSizeCalculator.h"
 #include "core/ChunkIndex.h"
+#include "core/SnapshotComparator.h"
+#include <QTableWidget>
+#include <QHeaderView>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QDateTime>
@@ -65,10 +68,21 @@ backupBytesLabel(nullptr),
      snapshotSearchInput(nullptr),
      snapshotDateFilter(nullptr),
      clearSnapshotFiltersButton(nullptr),
+      olderSnapshotCombo(nullptr),
+      newerSnapshotCombo(nullptr),
+      compareSnapshotsButton(nullptr),
+      refreshComparisonSnapshotsButton(nullptr),
+      addedCountLabel(nullptr),
+      deletedCountLabel(nullptr),
+      modifiedCountLabel(nullptr),
+      unchangedCountLabel(nullptr),
+      comparisonStatusLabel(nullptr),
+      comparisonResultsTable(nullptr),
       pageStack(nullptr),
       dashboardButton(nullptr),
       backupsButton(nullptr),
-      backupThread(nullptr)
+      backupThread(nullptr),
+      comparisonThread(nullptr)
 {
     setupUi();
     setupStyles();
@@ -82,6 +96,12 @@ backupBytesLabel(nullptr),
 
 MainWindow::~MainWindow()
 {
+    if (comparisonThread != nullptr) {
+        comparisonThread->wait();
+        delete comparisonThread;
+        comparisonThread = nullptr;
+    }
+
     if (storageThread != nullptr) {
         storageThread->wait();
         delete storageThread;
@@ -448,6 +468,91 @@ backupsLayout->addWidget(backupsSubtitle);
 
 // Move the existing history card to this page
 backupsLayout->addWidget(historyCard);
+
+// Snapshot Comparison card
+QFrame *comparisonCard = new QFrame;
+comparisonCard->setObjectName("card");
+
+QVBoxLayout *comparisonLayout = new QVBoxLayout(comparisonCard);
+
+QLabel *comparisonTitle = new QLabel("Snapshot Comparison");
+comparisonTitle->setObjectName("cardTitle");
+
+QLabel *comparisonDescription = new QLabel(
+    "Compare two snapshots to see which files were added, deleted, or modified."
+);
+comparisonDescription->setObjectName("cardDescription");
+
+// Snapshot selection controls
+QHBoxLayout *comparisonSelectionLayout = new QHBoxLayout;
+
+olderSnapshotCombo = new QComboBox;
+olderSnapshotCombo->setMinimumWidth(180);
+
+newerSnapshotCombo = new QComboBox;
+newerSnapshotCombo->setMinimumWidth(180);
+
+compareSnapshotsButton = new QPushButton("Compare Snapshots");
+compareSnapshotsButton->setObjectName("primaryButton");
+
+refreshComparisonSnapshotsButton = new QPushButton("Refresh Snapshots");
+
+comparisonSelectionLayout->addWidget(new QLabel("Older Snapshot:"));
+comparisonSelectionLayout->addWidget(olderSnapshotCombo, 1);
+comparisonSelectionLayout->addWidget(new QLabel("Newer Snapshot:"));
+comparisonSelectionLayout->addWidget(newerSnapshotCombo, 1);
+comparisonSelectionLayout->addWidget(compareSnapshotsButton);
+comparisonSelectionLayout->addWidget(refreshComparisonSnapshotsButton);
+
+// Comparison summary counters
+QHBoxLayout *comparisonSummaryLayout = new QHBoxLayout;
+
+addedCountLabel = new QLabel("Added: 0");
+deletedCountLabel = new QLabel("Deleted: 0");
+modifiedCountLabel = new QLabel("Modified: 0");
+unchangedCountLabel = new QLabel("Unchanged: 0");
+
+comparisonSummaryLayout->addWidget(addedCountLabel);
+comparisonSummaryLayout->addWidget(deletedCountLabel);
+comparisonSummaryLayout->addWidget(modifiedCountLabel);
+comparisonSummaryLayout->addWidget(unchangedCountLabel);
+comparisonSummaryLayout->addStretch();
+
+// Comparison status
+comparisonStatusLabel = new QLabel("Select two snapshots to compare.");
+comparisonStatusLabel->setObjectName("cardDescription");
+comparisonStatusLabel->setWordWrap(true);
+
+// Comparison results table
+comparisonResultsTable = new QTableWidget(0, 4);
+comparisonResultsTable->setHorizontalHeaderLabels(
+    {"Change", "File Path", "Old Size", "New Size"}
+);
+comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
+    0, QHeaderView::ResizeToContents
+);
+comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
+    1, QHeaderView::Stretch
+);
+comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
+    2, QHeaderView::ResizeToContents
+);
+comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
+    3, QHeaderView::ResizeToContents
+);
+comparisonResultsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+comparisonResultsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+comparisonResultsTable->setAlternatingRowColors(true);
+comparisonResultsTable->setMinimumHeight(260);
+
+comparisonLayout->addWidget(comparisonTitle);
+comparisonLayout->addWidget(comparisonDescription);
+comparisonLayout->addLayout(comparisonSelectionLayout);
+comparisonLayout->addLayout(comparisonSummaryLayout);
+comparisonLayout->addWidget(comparisonStatusLabel);
+comparisonLayout->addWidget(comparisonResultsTable);
+
+backupsLayout->addWidget(comparisonCard);
 backupsLayout->addStretch();
 
 // Create page navigation container
@@ -491,6 +596,20 @@ pageStack->setCurrentWidget(content);
 
     connect(
         refreshSnapshotsButton,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::refreshSnapshotHistory
+    );
+
+    connect(
+        compareSnapshotsButton,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::compareSnapshots
+    );
+
+    connect(
+        refreshComparisonSnapshotsButton,
         &QPushButton::clicked,
         this,
         &MainWindow::refreshSnapshotHistory
@@ -842,7 +961,7 @@ QLabel#navigationLabel {
 void MainWindow::refreshStorageUsage()
 {
     // Never calculate storage while a backup is modifying the vault.
-    if (backupThread != nullptr) {
+    if (backupThread != nullptr || comparisonThread != nullptr) {
         storageRefreshPending = true;
         statusBar()->showMessage(
             "Storage usage will refresh after the backup completes."
@@ -1063,10 +1182,290 @@ void MainWindow::refreshStorageUsage()
 
     thread->start();
 }
+
+void MainWindow::compareSnapshots()
+{
+    if (comparisonThread != nullptr ||
+        backupThread != nullptr ||
+        storageThread != nullptr) {
+        comparisonStatusLabel->setText(
+            "Another operation is already running. Please wait."
+        );
+        return;
+    }
+
+    bool olderIdOk = false;
+    bool newerIdOk = false;
+
+    const qlonglong olderId =
+        olderSnapshotCombo->currentData().toLongLong(&olderIdOk);
+
+    const qlonglong newerId =
+        newerSnapshotCombo->currentData().toLongLong(&newerIdOk);
+
+    if (!olderIdOk || !newerIdOk || olderId <= 0 || newerId <= 0) {
+        comparisonStatusLabel->setText(
+            "Please select two valid snapshots."
+        );
+        return;
+    }
+
+    if (olderId == newerId) {
+        comparisonStatusLabel->setText(
+            "Please select two different snapshots."
+        );
+        return;
+    }
+
+    const QString requestedVaultRoot = vaultSettings.vaultRoot();
+
+    comparisonStatusLabel->setText("Comparing snapshots...");
+    statusBar()->showMessage("Comparing snapshots...");
+
+    addedCountLabel->setText("Added: 0");
+    deletedCountLabel->setText("Deleted: 0");
+    modifiedCountLabel->setText("Modified: 0");
+    unchangedCountLabel->setText("Unchanged: 0");
+
+    comparisonResultsTable->setRowCount(0);
+
+    olderSnapshotCombo->setEnabled(false);
+    newerSnapshotCombo->setEnabled(false);
+    compareSnapshotsButton->setEnabled(false);
+    refreshComparisonSnapshotsButton->setEnabled(false);
+    refreshSnapshotsButton->setEnabled(false);
+
+    startBackupButton->setEnabled(false);
+    refreshStorageButton->setEnabled(false);
+    chooseVaultButton->setEnabled(false);
+    resetVaultButton->setEnabled(false);
+
+    QPointer<MainWindow> guard(this);
+
+    QThread *thread = QThread::create(
+        [guard, requestedVaultRoot, olderId, newerId]()
+        {
+            DatabaseManager database(requestedVaultRoot);
+
+            Status openStatus = database.open();
+
+            bool comparisonOk = false;
+            QString errorMessage;
+            SnapshotComparison comparison;
+
+            if (!openStatus.isOk()) {
+                errorMessage = openStatus.message();
+            } else {
+                SnapshotComparator comparator(database);
+
+                auto result = comparator.compare(
+                    olderId,
+                    newerId
+                );
+
+                if (!result.isOk()) {
+                    errorMessage = result.message();
+                } else {
+                    comparison = result.value();
+                    comparisonOk = true;
+                }
+            }
+
+            database.close();
+
+            if (!guard)
+                return;
+
+            QMetaObject::invokeMethod(
+                guard.data(),
+                [guard,
+                 requestedVaultRoot,
+                 comparisonOk,
+                 errorMessage,
+                 comparison]()
+                {
+                    if (!guard)
+                        return;
+
+                    if (guard->vaultSettings.vaultRoot() !=
+                        requestedVaultRoot) {
+                        return;
+                    }
+
+                    if (!comparisonOk) {
+                        guard->comparisonStatusLabel->setText(
+                            "Comparison failed: " + errorMessage
+                        );
+
+                        guard->statusBar()->showMessage(
+                            "Snapshot comparison failed: " + errorMessage,
+                            10000
+                        );
+
+                        qWarning() << "Snapshot comparison failed:"
+                                   << errorMessage;
+                        return;
+                    }
+
+                    guard->addedCountLabel->setText(
+                        QString("Added: %1")
+                            .arg(static_cast<qulonglong>(
+                                comparison.addedCount
+                            ))
+                    );
+
+                    guard->deletedCountLabel->setText(
+                        QString("Deleted: %1")
+                            .arg(static_cast<qulonglong>(
+                                comparison.deletedCount
+                            ))
+                    );
+
+                    guard->modifiedCountLabel->setText(
+                        QString("Modified: %1")
+                            .arg(static_cast<qulonglong>(
+                                comparison.modifiedCount
+                            ))
+                    );
+
+                    guard->unchangedCountLabel->setText(
+                        QString("Unchanged: %1")
+                            .arg(static_cast<qulonglong>(
+                                comparison.unchangedCount
+                            ))
+                    );
+
+                    auto formatEntrySize = [](const std::optional<FileEntryRecord> &entry) -> QString {
+                        if (!entry.has_value() ||
+                            entry->entryType != "file") {
+                            return "-";
+                        }
+
+                        return QLocale().formattedDataSize(
+                            static_cast<qint64>(entry->fileSize)
+                        );
+                    };
+
+                    guard->comparisonResultsTable->setRowCount(
+                        static_cast<int>(comparison.changes.size())
+                    );
+
+                    for (std::size_t i = 0;
+                         i < comparison.changes.size();
+                         ++i) {
+                        const SnapshotChange &change =
+                            comparison.changes[i];
+
+                        QString changeType;
+
+                        switch (change.type) {
+                        case SnapshotChangeType::Added:
+                            changeType = "Added";
+                            break;
+
+                        case SnapshotChangeType::Deleted:
+                            changeType = "Deleted";
+                            break;
+
+                        case SnapshotChangeType::Modified:
+                            changeType = "Modified";
+                            break;
+
+                        case SnapshotChangeType::Unchanged:
+                            changeType = "Unchanged";
+                            break;
+                        }
+
+                        const int row = static_cast<int>(i);
+
+                        guard->comparisonResultsTable->setItem(
+                            row, 0,
+                            new QTableWidgetItem(changeType)
+                        );
+
+                        guard->comparisonResultsTable->setItem(
+                            row, 1,
+                            new QTableWidgetItem(change.relativePath)
+                        );
+
+                        guard->comparisonResultsTable->setItem(
+                            row, 2,
+                            new QTableWidgetItem(
+                                formatEntrySize(change.oldEntry)
+                            )
+                        );
+
+                        guard->comparisonResultsTable->setItem(
+                            row, 3,
+                            new QTableWidgetItem(
+                                formatEntrySize(change.newEntry)
+                            )
+                        );
+                    }
+
+                    guard->comparisonStatusLabel->setText(
+                        QString("Compared '%1' with '%2'.")
+                            .arg(
+                                comparison.olderSnapshot.name,
+                                comparison.newerSnapshot.name
+                            )
+                    );
+
+                    guard->statusBar()->showMessage(
+                        QString("Snapshot comparison completed. %1 change(s) found.")
+                            .arg(static_cast<qulonglong>(
+                                comparison.addedCount +
+                                comparison.deletedCount +
+                                comparison.modifiedCount
+                            )),
+                        7000
+                    );
+                },
+                Qt::QueuedConnection
+            );
+        }
+    );
+
+    comparisonThread = thread;
+
+    connect(
+        thread,
+        &QThread::finished,
+        this,
+        [this, thread]()
+        {
+            if (comparisonThread == thread)
+                comparisonThread = nullptr;
+
+            thread->deleteLater();
+
+            olderSnapshotCombo->setEnabled(true);
+            newerSnapshotCombo->setEnabled(true);
+            compareSnapshotsButton->setEnabled(true);
+            refreshComparisonSnapshotsButton->setEnabled(true);
+            refreshSnapshotsButton->setEnabled(true);
+
+            startBackupButton->setEnabled(true);
+            refreshStorageButton->setEnabled(true);
+
+            updateVaultLocation();
+
+            if (storageRefreshPending) {
+                storageRefreshPending = false;
+                refreshStorageUsage();
+            }
+        }
+    );
+
+    thread->start();
+}
+
 void MainWindow::refreshSnapshotHistory()
 {
     snapshotListWidget->clear();
     snapshotFilesWidget->clear();
+    olderSnapshotCombo->clear();
+    newerSnapshotCombo->clear();
 
     DatabaseManager database(vaultSettings.vaultRoot());
 
@@ -1077,6 +1476,7 @@ void MainWindow::refreshSnapshotHistory()
                << openStatus.message();
 
     snapshotListWidget->addItem("Could not open backup database.");
+
     statusBar()->showMessage(openStatus.message());
     return;
 }
@@ -1088,6 +1488,7 @@ void MainWindow::refreshSnapshotHistory()
                << result.message();
 
     snapshotListWidget->addItem("Could not load snapshot history.");
+
     statusBar()->showMessage(result.message());
     return;
 }
@@ -1140,6 +1541,21 @@ void MainWindow::refreshSnapshotHistory()
         item->setData(Qt::UserRole + 2, dateTime);
 
         snapshotListWidget->addItem(item);
+
+        QString comparisonText = QString("%1 - %2")
+            .arg(snapshotName)
+            .arg(dateText);
+
+        const qlonglong snapshotId =
+            static_cast<qlonglong>(snapshot.id);
+
+        olderSnapshotCombo->addItem(comparisonText, snapshotId);
+        newerSnapshotCombo->addItem(comparisonText, snapshotId);
+    }
+
+    if (snapshots.size() >= 2) {
+        olderSnapshotCombo->setCurrentIndex(1);
+        newerSnapshotCombo->setCurrentIndex(0);
     }
 
     statusBar()->showMessage(
@@ -1150,6 +1566,7 @@ void MainWindow::refreshSnapshotHistory()
     applySnapshotFilters();
 
 }
+
 
 void MainWindow::applySnapshotFilters()
 {
@@ -1209,6 +1626,7 @@ void MainWindow::applySnapshotFilters()
         );
     }
 }
+
 void MainWindow::showSelectedSnapshotFiles()
 {
     snapshotFilesWidget->clear();
@@ -1293,7 +1711,7 @@ void MainWindow::updateVaultLocation()
     vaultPathLabel->setToolTip(path);
 
     const bool workersIdle =
-        backupThread == nullptr && storageThread == nullptr;
+        backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr;
 
     resetVaultButton->setEnabled(
         vaultSettings.isCustomRoot() && workersIdle
@@ -1303,7 +1721,7 @@ void MainWindow::updateVaultLocation()
 
 bool MainWindow::confirmVaultChangeAllowed()
 {
-    if (backupThread == nullptr && storageThread == nullptr) {
+    if (backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr) {
         return true;
     }
 
@@ -1489,7 +1907,7 @@ void MainWindow::resetVaultFolder()
 void MainWindow::startBackup()
 {
     // Prevent starting another backup while one is running.
-    if (backupThread != nullptr || storageThread != nullptr) {
+    if (backupThread != nullptr || storageThread != nullptr || comparisonThread != nullptr) {
         return;
     }
 

@@ -13,6 +13,7 @@ class QProgressBar;
 class QThread;
 class QListWidget;
 class QStackedWidget;
+class QTableWidget;
 
 namespace bv {
 
@@ -38,6 +39,8 @@ private:
     void refreshSnapshotHistory();
     void applySnapshotFilters();
     void showSelectedSnapshotFiles();
+    void refreshComparisonSnapshots();
+    void compareSnapshots();
 
     VaultSettings vaultSettings;
 
@@ -75,6 +78,18 @@ QLabel *backupBytesLabel;
     QLineEdit *snapshotSearchInput;
     QComboBox *snapshotDateFilter;
     QPushButton *clearSnapshotFiltersButton;
+
+    // Snapshot comparison
+    QComboBox *olderSnapshotCombo;
+    QComboBox *newerSnapshotCombo;
+    QPushButton *compareSnapshotsButton;
+    QPushButton *refreshComparisonSnapshotsButton;
+    QLabel *addedCountLabel;
+    QLabel *deletedCountLabel;
+    QLabel *modifiedCountLabel;
+    QLabel *unchangedCountLabel;
+    QLabel *comparisonStatusLabel;
+    QTableWidget *comparisonResultsTable;
     // Page navigation
 QStackedWidget *pageStack;
 QPushButton *dashboardButton;
@@ -82,6 +97,7 @@ QPushButton *backupsButton;
 
     // Background backup thread
     QThread *backupThread;
+    QThread *comparisonThread;
 };
 
 }
