@@ -2,6 +2,7 @@
 #include <QPointer>
 #include <algorithm>
 #include "core/BackupEngine.h"
+#include "core/RestoreEngine.h"
 #include "database/DatabaseManager.h"
 #include "storage/ChunkStorage.h"
 #include "storage/BackupSizeCalculator.h"
@@ -28,6 +29,7 @@
 #include "gui/FileSelectionWidget.h"
 
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QDir>
 #include <QFileInfo>
 #include <QLocale>
@@ -81,8 +83,17 @@ backupBytesLabel(nullptr),
       pageStack(nullptr),
       dashboardButton(nullptr),
       backupsButton(nullptr),
+      restoreButton(nullptr),
       backupThread(nullptr),
-      comparisonThread(nullptr)
+      comparisonThread(nullptr),
+      restoreSnapshotCombo(nullptr),
+      restoreDestinationInput(nullptr),
+      browseRestoreDestinationButton(nullptr),
+      startRestoreButton(nullptr),
+      restoreProgressBar(nullptr),
+      restoreStatusLabel(nullptr),
+      restoreSummaryLabel(nullptr),
+      restoreThread(nullptr)
 {
     setupUi();
     setupStyles();
@@ -96,6 +107,12 @@ backupBytesLabel(nullptr),
 
 MainWindow::~MainWindow()
 {
+    if (restoreThread != nullptr) {
+        restoreThread->wait();
+        delete restoreThread;
+        restoreThread = nullptr;
+    }
+
     if (comparisonThread != nullptr) {
         comparisonThread->wait();
         delete comparisonThread;
@@ -134,7 +151,7 @@ void MainWindow::setupUi()
     sidebarLayout->setContentsMargins(22, 28, 22, 22);
     sidebarLayout->setSpacing(20);
 
-    QLabel *brandLabel = new QLabel("◆  BackupVault");
+    QLabel *brandLabel = new QLabel("â—†  BackupVault");
     brandLabel->setObjectName("brandLabel");
 
     QLabel *brandSubtitle = new QLabel("SECURE BACKUP MANAGER");
@@ -157,18 +174,18 @@ backupsButton = new QPushButton("Backups");
 backupsButton->setObjectName("navigationLabel");
 backupsButton->setCursor(Qt::PointingHandCursor);
 sidebarLayout->addWidget(backupsButton);
+    restoreButton = new QPushButton("Restore");
+    restoreButton->setObjectName("navigationLabel");
+    restoreButton->setCursor(Qt::PointingHandCursor);
+    sidebarLayout->addWidget(restoreButton);
 
-    QLabel *restoreLabel = new QLabel("↻   Restore");
-    restoreLabel->setObjectName("navigationLabel");
-    sidebarLayout->addWidget(restoreLabel);
-
-    QLabel *settingsLabel = new QLabel("⚙   Settings");
+    QLabel *settingsLabel = new QLabel("âš™   Settings");
     settingsLabel->setObjectName("navigationLabel");
     sidebarLayout->addWidget(settingsLabel);
 
     sidebarLayout->addStretch();
 
-    QLabel *versionLabel = new QLabel("BackupVault  •  v0.1");
+    QLabel *versionLabel = new QLabel("BackupVault  â€¢  v0.1");
     versionLabel->setObjectName("versionLabel");
     sidebarLayout->addWidget(versionLabel);
 
@@ -201,7 +218,7 @@ sidebarLayout->addWidget(backupsButton);
     headerLayout->addLayout(headingLayout);
     headerLayout->addStretch();
 
-    QLabel *statusLabel = new QLabel("●  SYSTEM READY");
+    QLabel *statusLabel = new QLabel("â—  SYSTEM READY");
     statusLabel->setObjectName("systemStatus");
     headerLayout->addWidget(statusLabel);
 
@@ -555,10 +572,97 @@ comparisonLayout->addWidget(comparisonResultsTable);
 backupsLayout->addWidget(comparisonCard);
 backupsLayout->addStretch();
 
+// ---------------- Restore page ----------------
+
+QWidget *restorePage = new QWidget;
+restorePage->setObjectName("content");
+
+QVBoxLayout *restorePageLayout = new QVBoxLayout(restorePage);
+restorePageLayout->setContentsMargins(32, 24, 32, 20);
+restorePageLayout->setSpacing(16);
+
+// Page heading
+QLabel *restorePageTitle = new QLabel("Restore Backup");
+restorePageTitle->setObjectName("pageTitle");
+
+QLabel *restorePageDescription = new QLabel(
+    "Select a completed snapshot and restore your files to a new folder."
+);
+restorePageDescription->setObjectName("pageSubtitle");
+
+restorePageLayout->addWidget(restorePageTitle);
+restorePageLayout->addWidget(restorePageDescription);
+
+// Restore card
+QFrame *restoreCard = new QFrame;
+restoreCard->setObjectName("card");
+
+QVBoxLayout *restoreCardLayout = new QVBoxLayout(restoreCard);
+restoreCardLayout->setContentsMargins(22, 20, 22, 20);
+restoreCardLayout->setSpacing(14);
+
+QLabel *restoreCardTitle = new QLabel("Restore from snapshot");
+restoreCardTitle->setObjectName("cardTitle");
+
+QLabel *restoreSnapshotLabel = new QLabel("Select snapshot");
+restoreSnapshotLabel->setObjectName("cardDescription");
+
+restoreSnapshotCombo = new QComboBox;
+restoreSnapshotCombo->setMinimumHeight(38);
+restoreSnapshotCombo->setPlaceholderText("Select a completed snapshot");
+
+QLabel *restoreDestinationLabel = new QLabel("Destination folder");
+restoreDestinationLabel->setObjectName("cardDescription");
+
+QHBoxLayout *restoreDestinationLayout = new QHBoxLayout;
+restoreDestinationLayout->setSpacing(10);
+
+restoreDestinationInput = new QLineEdit;
+restoreDestinationInput->setPlaceholderText(
+    "Choose a new folder for restored files..."
+);
+
+browseRestoreDestinationButton = new QPushButton("Browse");
+browseRestoreDestinationButton->setObjectName("secondaryButton");
+browseRestoreDestinationButton->setCursor(Qt::PointingHandCursor);
+
+restoreDestinationLayout->addWidget(restoreDestinationInput, 1);
+restoreDestinationLayout->addWidget(browseRestoreDestinationButton);
+
+startRestoreButton = new QPushButton("Restore Backup");
+startRestoreButton->setObjectName("primaryButton");
+startRestoreButton->setCursor(Qt::PointingHandCursor);
+
+restoreProgressBar = new QProgressBar;
+restoreProgressBar->setRange(0, 0);
+restoreProgressBar->setTextVisible(false);
+restoreProgressBar->setVisible(false);
+
+restoreStatusLabel = new QLabel("Select a snapshot and destination to begin.");
+restoreStatusLabel->setObjectName("cardDescription");
+restoreStatusLabel->setWordWrap(true);
+
+restoreSummaryLabel = new QLabel;
+restoreSummaryLabel->setObjectName("cardDescription");
+restoreSummaryLabel->setWordWrap(true);
+
+restoreCardLayout->addWidget(restoreCardTitle);
+restoreCardLayout->addWidget(restoreSnapshotLabel);
+restoreCardLayout->addWidget(restoreSnapshotCombo);
+restoreCardLayout->addWidget(restoreDestinationLabel);
+restoreCardLayout->addLayout(restoreDestinationLayout);
+restoreCardLayout->addWidget(startRestoreButton);
+restoreCardLayout->addWidget(restoreProgressBar);
+restoreCardLayout->addWidget(restoreStatusLabel);
+restoreCardLayout->addWidget(restoreSummaryLabel);
+
+restorePageLayout->addWidget(restoreCard);
+restorePageLayout->addStretch();
 // Create page navigation container
 pageStack = new QStackedWidget;
 pageStack->addWidget(content);
 pageStack->addWidget(backupsPage);
+pageStack->addWidget(restorePage);
 
 pageStack->setCurrentWidget(content);
 
@@ -658,12 +762,16 @@ connect(
 
         dashboardButton->setObjectName("activeNavigation");
         backupsButton->setObjectName("navigationLabel");
+        restoreButton->setObjectName("navigationLabel");
 
         dashboardButton->style()->unpolish(dashboardButton);
         dashboardButton->style()->polish(dashboardButton);
 
         backupsButton->style()->unpolish(backupsButton);
         backupsButton->style()->polish(backupsButton);
+
+        restoreButton->style()->unpolish(restoreButton);
+        restoreButton->style()->polish(restoreButton);
     }
 );
 
@@ -678,6 +786,7 @@ connect(
 
         dashboardButton->setObjectName("navigationLabel");
         backupsButton->setObjectName("activeNavigation");
+        restoreButton->setObjectName("navigationLabel");
 
         dashboardButton->style()->unpolish(dashboardButton);
         dashboardButton->style()->polish(dashboardButton);
@@ -685,9 +794,52 @@ connect(
         backupsButton->style()->unpolish(backupsButton);
         backupsButton->style()->polish(backupsButton);
 
+        restoreButton->style()->unpolish(restoreButton);
+        restoreButton->style()->polish(restoreButton);
+
         refreshSnapshotHistory();
     }
 );
+
+// Restore navigation
+connect(
+    restoreButton,
+    &QPushButton::clicked,
+    this,
+    [this]()
+    {
+        pageStack->setCurrentIndex(2);
+
+        dashboardButton->setObjectName("navigationLabel");
+        backupsButton->setObjectName("navigationLabel");
+        restoreButton->setObjectName("activeNavigation");
+
+        dashboardButton->style()->unpolish(dashboardButton);
+        dashboardButton->style()->polish(dashboardButton);
+
+        backupsButton->style()->unpolish(backupsButton);
+        backupsButton->style()->polish(backupsButton);
+
+        restoreButton->style()->unpolish(restoreButton);
+        restoreButton->style()->polish(restoreButton);
+
+        refreshRestoreSnapshots();
+    }
+);
+
+    connect(
+        browseRestoreDestinationButton,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::chooseRestoreDestination
+    );
+
+    connect(
+        startRestoreButton,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::startRestore
+    );
 
     connect(
         snapshotListWidget,
@@ -961,7 +1113,7 @@ QLabel#navigationLabel {
 void MainWindow::refreshStorageUsage()
 {
     // Never calculate storage while a backup is modifying the vault.
-    if (backupThread != nullptr || comparisonThread != nullptr) {
+    if (backupThread != nullptr || comparisonThread != nullptr || restoreThread != nullptr) {
         storageRefreshPending = true;
         statusBar()->showMessage(
             "Storage usage will refresh after the backup completes."
@@ -1187,7 +1339,8 @@ void MainWindow::compareSnapshots()
 {
     if (comparisonThread != nullptr ||
         backupThread != nullptr ||
-        storageThread != nullptr) {
+        storageThread != nullptr ||
+        restoreThread != nullptr) {
         comparisonStatusLabel->setText(
             "Another operation is already running. Please wait."
         );
@@ -1711,7 +1864,7 @@ void MainWindow::updateVaultLocation()
     vaultPathLabel->setToolTip(path);
 
     const bool workersIdle =
-        backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr;
+        backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr && restoreThread == nullptr;
 
     resetVaultButton->setEnabled(
         vaultSettings.isCustomRoot() && workersIdle
@@ -1721,7 +1874,7 @@ void MainWindow::updateVaultLocation()
 
 bool MainWindow::confirmVaultChangeAllowed()
 {
-    if (backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr) {
+    if (backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr && restoreThread == nullptr) {
         return true;
     }
 
@@ -1907,7 +2060,7 @@ void MainWindow::resetVaultFolder()
 void MainWindow::startBackup()
 {
     // Prevent starting another backup while one is running.
-    if (backupThread != nullptr || storageThread != nullptr || comparisonThread != nullptr) {
+    if (backupThread != nullptr || storageThread != nullptr || comparisonThread != nullptr || restoreThread != nullptr) {
         return;
     }
 
@@ -2216,4 +2369,483 @@ guard->statusBar()->showMessage(
     thread->start();
 }
 
+
+// ---------------- Restore snapshot list ----------------
+
+void MainWindow::refreshRestoreSnapshots()
+{
+    restoreSnapshotCombo->clear();
+
+    DatabaseManager database(vaultSettings.vaultRoot());
+
+    Status openStatus = database.open();
+
+    if (!openStatus.isOk()) {
+        restoreStatusLabel->setText(
+            "Could not open backup database: " + openStatus.message()
+        );
+        startRestoreButton->setEnabled(false);
+        return;
+    }
+
+    auto result = database.getSnapshots();
+
+    if (!result.isOk()) {
+        restoreStatusLabel->setText(
+            "Could not load snapshots: " + result.message()
+        );
+        startRestoreButton->setEnabled(false);
+        return;
+    }
+
+    const auto &snapshots = result.value();
+
+    if (snapshots.empty()) {
+        restoreSnapshotCombo->addItem("No completed snapshots available");
+        restoreSnapshotCombo->setEnabled(false);
+        startRestoreButton->setEnabled(false);
+        restoreStatusLabel->setText(
+            "Create a backup before starting a restore."
+        );
+        return;
+    }
+
+    restoreSnapshotCombo->setEnabled(true);
+
+    for (const auto &snapshot : snapshots) {
+        QString snapshotName = snapshot.name;
+
+        if (snapshotName.isEmpty()) {
+            snapshotName = QString("Snapshot #%1")
+                .arg(static_cast<qlonglong>(snapshot.id));
+        }
+
+        QDateTime dateTime = QDateTime::fromString(
+            snapshot.createdAt,
+            Qt::ISODateWithMs
+        );
+
+        if (!dateTime.isValid()) {
+            dateTime = QDateTime::fromString(
+                snapshot.createdAt,
+                Qt::ISODate
+            );
+        }
+
+        QString dateText = dateTime.isValid()
+            ? dateTime.toLocalTime().toString("dd MMM yyyy, hh:mm AP")
+            : snapshot.createdAt;
+
+        QString displayText = QString("%1 - %2")
+            .arg(snapshotName)
+            .arg(dateText);
+
+        restoreSnapshotCombo->addItem(
+            displayText,
+            QVariant::fromValue(static_cast<qlonglong>(snapshot.id))
+        );
+    }
+
+    startRestoreButton->setEnabled(true);
+    restoreStatusLabel->setText(
+        QString("Loaded %1 completed snapshot(s).")
+            .arg(snapshots.size())
+    );
+}
+
+// ---------------- Restore destination selection ----------------
+
+void MainWindow::chooseRestoreDestination()
+{
+    const QString parentFolder = QFileDialog::getExistingDirectory(
+        this,
+        "Choose Parent Folder for Restore",
+        QDir::homePath(),
+        QFileDialog::ShowDirsOnly
+    );
+
+    if (parentFolder.isEmpty()) {
+        return;
+    }
+
+    bool accepted = false;
+
+    const QString folderName = QInputDialog::getText(
+        this,
+        "New Restore Folder",
+        "Enter a name for the new restore folder:",
+        QLineEdit::Normal,
+        "Restored Backup",
+        &accepted
+    );
+
+    if (!accepted) {
+        return;
+    }
+
+    const QString cleanName = folderName.trimmed();
+
+    if (cleanName.isEmpty() ||
+        cleanName == "." ||
+        cleanName == ".." ||
+        cleanName.contains('/') ||
+        cleanName.contains('\\')) {
+        QMessageBox::warning(
+            this,
+            "Invalid Folder Name",
+            "Please enter a valid folder name."
+        );
+        return;
+    }
+
+    const QString destinationPath = QDir(parentFolder).filePath(cleanName);
+
+    if (QFileInfo::exists(destinationPath)) {
+        QMessageBox::warning(
+            this,
+            "Folder Already Exists",
+            "The selected destination already exists. Please choose another folder name."
+        );
+        return;
+    }
+
+    restoreDestinationInput->setText(
+        QDir::cleanPath(destinationPath)
+    );
+
+    restoreStatusLabel->setText(
+        "Restore destination selected. You can now start the restore."
+    );
+}
+
+// ---------------- Restore operation ----------------
+
+void MainWindow::startRestore()
+{
+    // Prevent overlapping operations.
+    if (restoreThread != nullptr ||
+        backupThread != nullptr ||
+        storageThread != nullptr ||
+        comparisonThread != nullptr) {
+        QMessageBox::information(
+            this,
+            "Operation In Progress",
+            "Another operation is already running. Please wait."
+        );
+        return;
+    }
+
+    // Validate selected snapshot.
+    bool idOk = false;
+
+    const qlonglong snapshotId =
+        restoreSnapshotCombo->currentData().toLongLong(&idOk);
+
+    if (!idOk || snapshotId <= 0) {
+        QMessageBox::warning(
+            this,
+            "No Snapshot Selected",
+            "Please select a completed snapshot."
+        );
+        return;
+    }
+
+    // Validate destination.
+    const QString selectedDestination =
+        restoreDestinationInput->text().trimmed();
+
+    if (selectedDestination.isEmpty()) {
+        QMessageBox::warning(
+            this,
+            "Missing Destination",
+            "Please choose a destination folder for the restored files."
+        );
+        return;
+    }
+
+    const QString destinationPath =
+        QDir::cleanPath(
+            QFileInfo(selectedDestination).absoluteFilePath()
+        );
+
+    const QFileInfo destinationInfo(destinationPath);
+    const QString parentPath = destinationInfo.absolutePath();
+
+    if (!QFileInfo(parentPath).exists() ||
+        !QFileInfo(parentPath).isDir()) {
+        QMessageBox::warning(
+            this,
+            "Invalid Destination",
+            "The parent folder does not exist or is not a directory."
+        );
+        return;
+    }
+
+    if (QFileInfo::exists(destinationPath)) {
+        QMessageBox::warning(
+            this,
+            "Destination Already Exists",
+            "The destination folder already exists. Please choose a new folder."
+        );
+        return;
+    }
+
+    // Validate the configured vault.
+    const QString vaultRoot = vaultSettings.vaultRoot();
+
+    if (!VaultSettings::containsVault(vaultRoot)) {
+        QMessageBox::warning(
+            this,
+            "Backup Vault Not Found",
+            "The configured backup vault or its database could not be found."
+        );
+        return;
+    }
+
+    // Confirm before restoring.
+    const auto confirmation = QMessageBox::question(
+        this,
+        "Confirm Restore",
+        QString(
+            "Restore the selected snapshot into:\n\n%1\n\n"
+            "The destination must remain a new folder."
+        ).arg(destinationPath),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No
+    );
+
+    if (confirmation != QMessageBox::Yes) {
+        return;
+    }
+
+    qInfo() << "User started restore."
+            << "Snapshot ID:" << snapshotId
+            << "Destination:" << destinationPath
+            << "Vault:" << vaultRoot;
+
+    // Prepare GUI.
+    startRestoreButton->setEnabled(false);
+    browseRestoreDestinationButton->setEnabled(false);
+    restoreSnapshotCombo->setEnabled(false);
+    restoreDestinationInput->setEnabled(false);
+
+    chooseVaultButton->setEnabled(false);
+    resetVaultButton->setEnabled(false);
+
+    restoreProgressBar->setRange(0, 0);
+    restoreProgressBar->setVisible(true);
+
+    restoreStatusLabel->setText(
+        "Restore in progress. Please wait..."
+    );
+
+    restoreSummaryLabel->clear();
+
+    statusBar()->showMessage("Restoring snapshot...");
+
+    QPointer<MainWindow> guard(this);
+
+    // Create worker thread.
+    QThread *thread = QThread::create(
+        [guard, snapshotId, destinationPath, vaultRoot]()
+        {
+            // DatabaseManager must be created and used
+            // inside this worker thread.
+            DatabaseManager database(vaultRoot);
+
+            Status openStatus = database.open();
+
+            if (!openStatus.isOk()) {
+                const QString errorMessage = openStatus.message();
+
+                qCritical() << "Restore worker could not open database:"
+                            << errorMessage;
+
+                if (!guard) return;
+
+                QMetaObject::invokeMethod(
+                    guard.data(),
+                    [guard, errorMessage]()
+                    {
+                        if (!guard) return;
+
+                        guard->restoreStatusLabel->setText(
+                            "Restore failed."
+                        );
+
+                        QMessageBox::critical(
+                            guard.data(),
+                            "Restore Failed",
+                            errorMessage
+                        );
+
+                        guard->statusBar()->showMessage(
+                            "Restore failed.",
+                            5000
+                        );
+                    },
+                    Qt::QueuedConnection
+                );
+
+                return;
+            }
+
+            // Create restore dependencies inside the worker.
+            ChunkStorage storage(vaultRoot);
+
+            RestoreEngine engine(
+                vaultRoot,
+                database,
+                storage
+            );
+
+            // Prepare restore request.
+            RestoreRequest request;
+            request.snapshotId =
+                static_cast<std::int64_t>(snapshotId);
+
+            request.destinationPath = destinationPath;
+
+            // Execute restore.
+            auto result = engine.restore(request);
+
+            // Handle restore failure.
+            if (!result.isOk()) {
+                const QString errorMessage = result.message();
+
+                qCritical() << "Restore operation failed:"
+                            << errorMessage;
+
+                if (!guard) return;
+
+                QMetaObject::invokeMethod(
+                    guard.data(),
+                    [guard, errorMessage]()
+                    {
+                        if (!guard) return;
+
+                        guard->restoreStatusLabel->setText(
+                            "Restore failed."
+                        );
+
+                        QMessageBox::critical(
+                            guard.data(),
+                            "Restore Failed",
+                            errorMessage
+                        );
+
+                        guard->statusBar()->showMessage(
+                            "Restore failed.",
+                            5000
+                        );
+                    },
+                    Qt::QueuedConnection
+                );
+
+                return;
+            }
+
+            // Read restore summary.
+            const RestoreSummary summary = result.value();
+
+            const QString successMessage = QString(
+                "Restore completed successfully!\n\n"
+                "Files restored: %1\n"
+                "Directories restored: %2\n"
+                "Chunks read: %3\n"
+                "Data restored: %4"
+            )
+            .arg(static_cast<qulonglong>(summary.filesRestored))
+            .arg(static_cast<qulonglong>(summary.directoriesRestored))
+            .arg(static_cast<qulonglong>(summary.chunksRead))
+            .arg(
+                QLocale().formattedDataSize(
+                    static_cast<qint64>(summary.bytesRestored)
+                )
+            );
+
+            qInfo() << "Restore completed."
+                    << "Snapshot ID:" << summary.snapshotId
+                    << "Files:" << summary.filesRestored
+                    << "Directories:" << summary.directoriesRestored
+                    << "Chunks:" << summary.chunksRead
+                    << "Bytes:" << summary.bytesRestored;
+
+            if (!guard) return;
+
+            // Send result back to the GUI thread.
+            QMetaObject::invokeMethod(
+                guard.data(),
+                [guard, successMessage, destinationPath]()
+                {
+                    if (!guard) return;
+
+                    guard->restoreStatusLabel->setText(
+                        "Restore completed successfully."
+                    );
+
+                    guard->restoreSummaryLabel->setText(
+                        successMessage +
+                        "\n\nDestination: " + destinationPath
+                    );
+
+                    guard->statusBar()->showMessage(
+                        "Restore completed successfully.",
+                        5000
+                    );
+
+                    guard->refreshStorageUsage();
+
+                    QMessageBox::information(
+                        guard.data(),
+                        "Restore Complete",
+                        successMessage
+                    );
+                },
+                Qt::QueuedConnection
+            );
+        }
+    );
+
+    restoreThread = thread;
+
+    // Handle worker completion.
+    connect(
+        thread,
+        &QThread::finished,
+        this,
+        [this, thread]()
+        {
+            if (restoreThread == thread) {
+                restoreThread = nullptr;
+            }
+
+            restoreProgressBar->setVisible(false);
+
+            const bool hasSnapshots =
+                restoreSnapshotCombo->currentData().isValid();
+
+            restoreSnapshotCombo->setEnabled(hasSnapshots);
+            startRestoreButton->setEnabled(hasSnapshots);
+
+            browseRestoreDestinationButton->setEnabled(true);
+            restoreDestinationInput->setEnabled(true);
+
+            chooseVaultButton->setEnabled(true);
+            resetVaultButton->setEnabled(
+                vaultSettings.isCustomRoot()
+            );
+
+            if (storageRefreshPending) {
+                storageRefreshPending = false;
+                refreshStorageUsage();
+            }
+
+            thread->deleteLater();
+        }
+    );
+
+    // Start worker.
+    thread->start();
+}
 }
