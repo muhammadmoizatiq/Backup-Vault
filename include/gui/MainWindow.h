@@ -96,8 +96,10 @@ QLabel *backupBytesLabel;
     // Page navigation
 QStackedWidget *pageStack;
 QPushButton *dashboardButton;
+QPushButton *newBackupButton;
 QPushButton *backupsButton;
 QPushButton *restoreButton;
+QPushButton *settingsButton;
 
     // Background backup thread
     QThread *backupThread;

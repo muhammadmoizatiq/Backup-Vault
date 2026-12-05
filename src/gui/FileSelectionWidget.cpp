@@ -1,4 +1,5 @@
 #include "gui/FileSelectionWidget.h"
+#include "gui/PopupDialog.h"
 
 #include <QAbstractItemModel>
 #include <QFileDialog>
@@ -119,127 +120,12 @@ void FileSelectionWidget::addFiles()
 
 void FileSelectionWidget::addPath(const QString &path)
 {
-   if (paths.contains(path)) {
-        QDialog dialog(this);
-        dialog.setModal(true);
-        dialog.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-        dialog.setAttribute(Qt::WA_TranslucentBackground);
-        dialog.setMinimumWidth(440);
-
-        // Outer margin leaves room for the shadow.
-        QVBoxLayout *outerLayout = new QVBoxLayout(&dialog);
-        outerLayout->setContentsMargins(24, 24, 24, 24);
-
-        QFrame *card = new QFrame;
-        card->setObjectName("popupCard");
-
-        QGraphicsDropShadowEffect *shadow = new QGraphicsDropShadowEffect(card);
-        shadow->setBlurRadius(32);
-        shadow->setOffset(0, 6);
-        shadow->setColor(QColor(15, 23, 42, 110));
-        card->setGraphicsEffect(shadow);
-
-        outerLayout->addWidget(card);
-
-        QVBoxLayout *cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(28, 26, 28, 22);
-        cardLayout->setSpacing(22);
-
-        // Icon + text
-        QHBoxLayout *bodyLayout = new QHBoxLayout;
-        bodyLayout->setSpacing(18);
-
-        QLabel *iconLabel = new QLabel("i");
-        iconLabel->setObjectName("popupIcon");
-        iconLabel->setFixedSize(44, 44);
-        iconLabel->setAlignment(Qt::AlignCenter);
-
-        QVBoxLayout *textLayout = new QVBoxLayout;
-        textLayout->setSpacing(6);
-
-        QLabel *titleLabel = new QLabel("Already selected");
-        titleLabel->setObjectName("popupTitle");
-
-        QLabel *messageLabel = new QLabel(
+    if (paths.contains(path)) {
+        PopupDialog::information(
+            this,
+            "Already selected",
             "This file or folder has already been added to your backup sources."
         );
-        messageLabel->setObjectName("popupMessage");
-        messageLabel->setWordWrap(true);
-
-        textLayout->addWidget(titleLabel);
-        textLayout->addWidget(messageLabel);
-
-        bodyLayout->addWidget(iconLabel, 0, Qt::AlignTop);
-        bodyLayout->addLayout(textLayout, 1);
-
-        // Button row
-        QHBoxLayout *buttonLayout = new QHBoxLayout;
-        buttonLayout->addStretch();
-
-        QPushButton *okButton = new QPushButton("OK");
-        okButton->setObjectName("popupButton");
-        okButton->setCursor(Qt::PointingHandCursor);
-        okButton->setDefault(true);
-        buttonLayout->addWidget(okButton);
-
-        cardLayout->addLayout(bodyLayout);
-        cardLayout->addLayout(buttonLayout);
-
-        connect(okButton, &QPushButton::clicked, &dialog, &QDialog::accept);
-
-        dialog.setStyleSheet(R"(
-            QFrame#popupCard {
-    background-color: #FFFFFF;
-    border: 2px solid #2869B2;
-    border-radius: 14px;
-}
-
-            QLabel {
-                background: transparent;
-                font-family: "Segoe UI";
-            }
-
-            QLabel#popupIcon {
-                background-color: #E3EEFA;
-                color: #2869B2;
-                border-radius: 22px;
-                font-size: 22px;
-                font-weight: 700;
-            }
-
-            QLabel#popupTitle {
-                color: #17243A;
-                font-size: 16px;
-                font-weight: 700;
-            }
-
-            QLabel#popupMessage {
-                color: #64748B;
-                font-size: 13px;
-            }
-
-            QPushButton#popupButton {
-                background-color: #2869B2;
-                color: #FFFFFF;
-                border: none;
-                border-radius: 8px;
-                padding: 9px 30px;
-                min-width: 80px;
-                font-family: "Segoe UI";
-                font-size: 13px;
-                font-weight: 600;
-            }
-
-            QPushButton#popupButton:hover {
-                background-color: #1F5797;
-            }
-
-            QPushButton#popupButton:pressed {
-                background-color: #194879;
-            }
-        )");
-
-        dialog.exec();
         return;
     }
     paths.append(path);
@@ -278,7 +164,7 @@ void FileSelectionWidget::markPathsBackedUp(
         if (backedUpPaths.contains(paths[i]))
         {
             pathList->item(i)->setText(
-                paths[i] + "  [✓ Backed up]"
+                paths[i] + "  [âœ“ Backed up]"
             );
         }
     }
