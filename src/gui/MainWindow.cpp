@@ -27,6 +27,7 @@
 #include "gui/MainWindow.h"
 
 #include "gui/FileSelectionWidget.h"
+#include "gui/PopupDialog.h"
 
 #include <QFileDialog>
 #include <QInputDialog>
@@ -82,8 +83,10 @@ backupBytesLabel(nullptr),
       comparisonResultsTable(nullptr),
       pageStack(nullptr),
       dashboardButton(nullptr),
+      newBackupButton(nullptr),
       backupsButton(nullptr),
       restoreButton(nullptr),
+      settingsButton(nullptr),
       backupThread(nullptr),
       comparisonThread(nullptr),
       restoreSnapshotCombo(nullptr),
@@ -151,7 +154,7 @@ void MainWindow::setupUi()
     sidebarLayout->setContentsMargins(22, 28, 22, 22);
     sidebarLayout->setSpacing(20);
 
-    QLabel *brandLabel = new QLabel("â—†  BackupVault");
+    QLabel *brandLabel = new QLabel("BackupVault");
     brandLabel->setObjectName("brandLabel");
 
     QLabel *brandSubtitle = new QLabel("SECURE BACKUP MANAGER");
@@ -166,26 +169,33 @@ void MainWindow::setupUi()
     sidebarLayout->addWidget(navigationLabel);
 
     dashboardButton = new QPushButton("Dashboard");
-dashboardButton->setObjectName("activeNavigation");
-dashboardButton->setCursor(Qt::PointingHandCursor);
-sidebarLayout->addWidget(dashboardButton);
+    dashboardButton->setObjectName("activeNavigation");
+    dashboardButton->setCursor(Qt::PointingHandCursor);
+    sidebarLayout->addWidget(dashboardButton);
 
-backupsButton = new QPushButton("Backups");
-backupsButton->setObjectName("navigationLabel");
-backupsButton->setCursor(Qt::PointingHandCursor);
-sidebarLayout->addWidget(backupsButton);
+    newBackupButton = new QPushButton("New Backup");
+    newBackupButton->setObjectName("navigationLabel");
+    newBackupButton->setCursor(Qt::PointingHandCursor);
+    sidebarLayout->addWidget(newBackupButton);
+
+    backupsButton = new QPushButton("Backups");
+    backupsButton->setObjectName("navigationLabel");
+    backupsButton->setCursor(Qt::PointingHandCursor);
+    sidebarLayout->addWidget(backupsButton);
+
     restoreButton = new QPushButton("Restore");
     restoreButton->setObjectName("navigationLabel");
     restoreButton->setCursor(Qt::PointingHandCursor);
     sidebarLayout->addWidget(restoreButton);
 
-    QLabel *settingsLabel = new QLabel("âš™   Settings");
-    settingsLabel->setObjectName("navigationLabel");
-    sidebarLayout->addWidget(settingsLabel);
+    settingsButton = new QPushButton("Settings");
+    settingsButton->setObjectName("navigationLabel");
+    settingsButton->setCursor(Qt::PointingHandCursor);
+    sidebarLayout->addWidget(settingsButton);
 
     sidebarLayout->addStretch();
 
-    QLabel *versionLabel = new QLabel("BackupVault  â€¢  v0.1");
+    QLabel *versionLabel = new QLabel("BackupVault  |  v0.1");
     versionLabel->setObjectName("versionLabel");
     sidebarLayout->addWidget(versionLabel);
 
@@ -218,32 +228,14 @@ sidebarLayout->addWidget(backupsButton);
     headerLayout->addLayout(headingLayout);
     headerLayout->addStretch();
 
-    QLabel *statusLabel = new QLabel("â—  SYSTEM READY");
+    QLabel *statusLabel = new QLabel(QStringLiteral("\u2713  SYSTEM READY"));
     statusLabel->setObjectName("systemStatus");
+    statusLabel->setMaximumHeight(34);
+    statusLabel->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    statusLabel->setAlignment(Qt::AlignCenter);
     headerLayout->addWidget(statusLabel);
 
     contentLayout->addLayout(headerLayout);
-
-    // Welcome banner
-    QFrame *welcomeCard = new QFrame;
-    welcomeCard->setObjectName("welcomeCard");
-
-    QVBoxLayout *welcomeLayout = new QVBoxLayout(welcomeCard);
-    welcomeLayout->setContentsMargins(24, 16, 24, 16);
-    welcomeLayout->setSpacing(8);
-
-    QLabel *welcomeTitle = new QLabel("Your data. Your control.");
-    welcomeTitle->setObjectName("welcomeTitle");
-
-    QLabel *welcomeDescription = new QLabel(
-        "Securely organize your files and create reliable backups."
-    );
-    welcomeDescription->setObjectName("welcomeDescription");
-
-    welcomeLayout->addWidget(welcomeTitle);
-    welcomeLayout->addWidget(welcomeDescription);
-
-    contentLayout->addWidget(welcomeCard);
 
     // Vault location card
     QFrame *vaultCard = new QFrame;
@@ -289,7 +281,54 @@ sidebarLayout->addWidget(backupsButton);
     vaultLayout->addLayout(vaultPathLayout);
 
     contentLayout->addWidget(vaultCard);
-    // Storage Usage card (BV-20)
+        // Dashboard statistics
+    storageUsedLabel = new QLabel("Calculating...");
+    originalSizeLabel = new QLabel("Calculating...");
+    spaceSavedLabel = new QLabel("Calculating...");
+    snapshotCountLabel = new QLabel("Calculating...");
+
+    QHBoxLayout *statisticsLayout = new QHBoxLayout;
+    statisticsLayout->setSpacing(14);
+
+    auto createStatCard = [](const QString &heading, QLabel *valueLabel) {
+        QFrame *statCard = new QFrame;
+        statCard->setObjectName("statCard");
+        statCard->setMaximumHeight(105);
+        statCard->setMinimumHeight(90);
+
+        QVBoxLayout *statLayout = new QVBoxLayout(statCard);
+        statLayout->setContentsMargins(16, 12, 16, 12);
+        statLayout->setSpacing(5);
+
+        QLabel *headingLabel = new QLabel(heading);
+        headingLabel->setObjectName("statHeading");
+
+        valueLabel->setObjectName("statValue");
+        valueLabel->setWordWrap(true);
+
+        statLayout->addWidget(headingLabel);
+        statLayout->addWidget(valueLabel);
+
+
+        return statCard;
+    };
+
+    statisticsLayout->addWidget(
+        createStatCard("STORAGE USED", storageUsedLabel), 1
+    );
+    statisticsLayout->addWidget(
+        createStatCard("ORIGINAL DATA", originalSizeLabel), 1
+    );
+    statisticsLayout->addWidget(
+        createStatCard("SPACE SAVED", spaceSavedLabel), 1
+    );
+    statisticsLayout->addWidget(
+        createStatCard("SNAPSHOTS", snapshotCountLabel), 1
+    );
+
+    contentLayout->addLayout(statisticsLayout);
+
+    // Storage Usage card
     QFrame *storageCard = new QFrame;
     storageCard->setObjectName("card");
 
@@ -311,32 +350,18 @@ sidebarLayout->addWidget(backupsButton);
     storageHeaderLayout->addWidget(refreshStorageButton);
 
     QLabel *storageDescription = new QLabel(
-        "Overview of your vault storage and space savings."
+        "Compare the space occupied by your stored data with its original size."
     );
     storageDescription->setObjectName("cardDescription");
-
-    storageUsedLabel = new QLabel("Storage used: Calculating...");
-    originalSizeLabel = new QLabel("Original data size: Calculating...");
-    spaceSavedLabel = new QLabel("Space saved: Calculating...");
-    snapshotCountLabel = new QLabel("Completed snapshots: Calculating...");
-
-    storageUsedLabel->setObjectName("cardDescription");
-    originalSizeLabel->setObjectName("cardDescription");
-    spaceSavedLabel->setObjectName("cardDescription");
-    snapshotCountLabel->setObjectName("cardDescription");
 
     storageProgressBar = new QProgressBar;
     storageProgressBar->setRange(0, 100);
     storageProgressBar->setValue(0);
-    storageProgressBar->setFormat("Stored data: %p%");
+    storageProgressBar->setFormat("Stored vs original: %p%");
     storageProgressBar->setTextVisible(true);
 
     storageLayout->addLayout(storageHeaderLayout);
     storageLayout->addWidget(storageDescription);
-    storageLayout->addWidget(storageUsedLabel);
-    storageLayout->addWidget(originalSizeLabel);
-    storageLayout->addWidget(spaceSavedLabel);
-    storageLayout->addWidget(snapshotCountLabel);
     storageLayout->addWidget(storageProgressBar);
 
     contentLayout->addWidget(storageCard);
@@ -348,6 +373,89 @@ sidebarLayout->addWidget(backupsButton);
         &MainWindow::refreshStorageUsage
     );
 
+    // ---------------- New Backup page ----------------
+    QWidget *newBackupPage = new QWidget;
+    newBackupPage->setObjectName("content");
+
+    QVBoxLayout *newBackupLayout = new QVBoxLayout(newBackupPage);
+    newBackupLayout->setContentsMargins(32, 24, 32, 20);
+    newBackupLayout->setSpacing(16);
+
+    QLabel *newBackupTitle = new QLabel("New Backup");
+    newBackupTitle->setObjectName("pageTitle");
+
+    QLabel *newBackupSubtitle = new QLabel(
+        "Select files and folders, then create a secure snapshot."
+    );
+    newBackupSubtitle->setObjectName("pageSubtitle");
+
+    newBackupLayout->addWidget(newBackupTitle);
+    newBackupLayout->addWidget(newBackupSubtitle);
+
+    // ---------------- Settings page ----------------
+    QWidget *settingsPage = new QWidget;
+    settingsPage->setObjectName("content");
+
+    QVBoxLayout *settingsLayout = new QVBoxLayout(settingsPage);
+    settingsLayout->setContentsMargins(32, 24, 32, 20);
+    settingsLayout->setSpacing(16);
+
+    QLabel *settingsTitle = new QLabel("Settings");
+    settingsTitle->setObjectName("pageTitle");
+
+    QLabel *settingsSubtitle = new QLabel(
+        "Application information and storage management."
+    );
+    settingsSubtitle->setObjectName("pageSubtitle");
+
+    settingsLayout->addWidget(settingsTitle);
+    settingsLayout->addWidget(settingsSubtitle);
+
+    QFrame *applicationCard = new QFrame;
+    applicationCard->setObjectName("card");
+
+    QVBoxLayout *applicationLayout = new QVBoxLayout(applicationCard);
+    applicationLayout->setContentsMargins(22, 18, 22, 18);
+    applicationLayout->setSpacing(10);
+
+    QLabel *applicationHeading = new QLabel("Application information");
+    applicationHeading->setObjectName("cardTitle");
+
+    QLabel *applicationDescription = new QLabel(
+        "BackupVault  |  Version 0.1\n"
+        "Secure backup storage and snapshot management."
+    );
+    applicationDescription->setObjectName("cardDescription");
+    applicationDescription->setWordWrap(true);
+
+    applicationLayout->addWidget(applicationHeading);
+    applicationLayout->addWidget(applicationDescription);
+
+    settingsLayout->addWidget(applicationCard);
+
+    QFrame *settingsStorageCard = new QFrame;
+    settingsStorageCard->setObjectName("card");
+
+    QVBoxLayout *settingsStorageLayout =
+        new QVBoxLayout(settingsStorageCard);
+    settingsStorageLayout->setContentsMargins(22, 18, 22, 18);
+    settingsStorageLayout->setSpacing(10);
+
+    QLabel *settingsStorageHeading = new QLabel("Storage management");
+    settingsStorageHeading->setObjectName("cardTitle");
+
+    QLabel *settingsStorageDescription = new QLabel(
+        "Your vault location can be viewed and managed from the Dashboard. "
+        "You can choose a custom location or restore the default location."
+    );
+    settingsStorageDescription->setObjectName("cardDescription");
+    settingsStorageDescription->setWordWrap(true);
+
+    settingsStorageLayout->addWidget(settingsStorageHeading);
+    settingsStorageLayout->addWidget(settingsStorageDescription);
+
+    settingsLayout->addWidget(settingsStorageCard);
+    settingsLayout->addStretch();
     // File selection card
     QFrame *selectionCard = new QFrame;
     selectionCard->setObjectName("card");
@@ -365,6 +473,7 @@ sidebarLayout->addWidget(backupsButton);
     selectionDescription->setObjectName("cardDescription");
 
     fileSelectionWidget = new FileSelectionWidget;
+    fileSelectionWidget->setMaximumHeight(270);
 
     selectionLayout->addWidget(selectionHeading);
     selectionLayout->addWidget(selectionDescription);
@@ -408,7 +517,8 @@ selectionLayout->addWidget(backupCurrentFileLabel);
 selectionLayout->addWidget(backupFilesLabel);
 selectionLayout->addWidget(backupBytesLabel);
 
-    contentLayout->addWidget(selectionCard, 1);
+    newBackupLayout->addWidget(selectionCard);
+    newBackupLayout->addStretch();
 
     // Snapshot History card
     QFrame *historyCard = new QFrame;
@@ -491,6 +601,8 @@ QFrame *comparisonCard = new QFrame;
 comparisonCard->setObjectName("card");
 
 QVBoxLayout *comparisonLayout = new QVBoxLayout(comparisonCard);
+comparisonLayout->setContentsMargins(22, 18, 22, 18);
+comparisonLayout->setSpacing(12);
 
 QLabel *comparisonTitle = new QLabel("Snapshot Comparison");
 comparisonTitle->setObjectName("cardTitle");
@@ -500,27 +612,46 @@ QLabel *comparisonDescription = new QLabel(
 );
 comparisonDescription->setObjectName("cardDescription");
 
-// Snapshot selection controls
-QHBoxLayout *comparisonSelectionLayout = new QHBoxLayout;
+        // Snapshot selection controls
+        QVBoxLayout *comparisonSelectionLayout = new QVBoxLayout;
+        comparisonSelectionLayout->setSpacing(10);
 
-olderSnapshotCombo = new QComboBox;
-olderSnapshotCombo->setMinimumWidth(180);
+        QHBoxLayout *snapshotPairLayout = new QHBoxLayout;
+        snapshotPairLayout->setSpacing(12);
 
-newerSnapshotCombo = new QComboBox;
-newerSnapshotCombo->setMinimumWidth(180);
+        olderSnapshotCombo = new QComboBox;
+        olderSnapshotCombo->setMinimumWidth(180);
+        olderSnapshotCombo->setMinimumHeight(38);
 
-compareSnapshotsButton = new QPushButton("Compare Snapshots");
-compareSnapshotsButton->setObjectName("primaryButton");
+        newerSnapshotCombo = new QComboBox;
+        newerSnapshotCombo->setMinimumWidth(180);
+        newerSnapshotCombo->setMinimumHeight(38);
 
-refreshComparisonSnapshotsButton = new QPushButton("Refresh Snapshots");
+        QLabel *olderSnapshotLabel = new QLabel("Older Snapshot");
+        QLabel *newerSnapshotLabel = new QLabel("Newer Snapshot");
 
-comparisonSelectionLayout->addWidget(new QLabel("Older Snapshot:"));
-comparisonSelectionLayout->addWidget(olderSnapshotCombo, 1);
-comparisonSelectionLayout->addWidget(new QLabel("Newer Snapshot:"));
-comparisonSelectionLayout->addWidget(newerSnapshotCombo, 1);
-comparisonSelectionLayout->addWidget(compareSnapshotsButton);
-comparisonSelectionLayout->addWidget(refreshComparisonSnapshotsButton);
+        snapshotPairLayout->addWidget(olderSnapshotLabel);
+        snapshotPairLayout->addWidget(olderSnapshotCombo, 1);
+        snapshotPairLayout->addWidget(newerSnapshotLabel);
+        snapshotPairLayout->addWidget(newerSnapshotCombo, 1);
 
+        QHBoxLayout *comparisonButtonLayout = new QHBoxLayout;
+        comparisonButtonLayout->setSpacing(10);
+
+        compareSnapshotsButton = new QPushButton("Compare Snapshots");
+        compareSnapshotsButton->setObjectName("primaryButton");
+        compareSnapshotsButton->setMinimumHeight(38);
+
+        refreshComparisonSnapshotsButton = new QPushButton("Refresh Snapshots");
+        refreshComparisonSnapshotsButton->setObjectName("secondaryButton");
+        refreshComparisonSnapshotsButton->setMinimumHeight(38);
+
+        comparisonButtonLayout->addStretch();
+        comparisonButtonLayout->addWidget(compareSnapshotsButton);
+        comparisonButtonLayout->addWidget(refreshComparisonSnapshotsButton);
+
+        comparisonSelectionLayout->addLayout(snapshotPairLayout);
+        comparisonSelectionLayout->addLayout(comparisonButtonLayout);
 // Comparison summary counters
 QHBoxLayout *comparisonSummaryLayout = new QHBoxLayout;
 
@@ -660,22 +791,27 @@ restorePageLayout->addWidget(restoreCard);
 restorePageLayout->addStretch();
 // Create page navigation container
 pageStack = new QStackedWidget;
-pageStack->addWidget(content);
-pageStack->addWidget(backupsPage);
-pageStack->addWidget(restorePage);
 
-pageStack->setCurrentWidget(content);
+auto makeScrollablePage = [](QWidget *page) -> QScrollArea * {
+    QScrollArea *area = new QScrollArea;
+    area->setObjectName("contentScroll");
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    area->setWidget(page);
+    return area;
+};
 
-    // Scroll area: content is never squeezed when the window is short
-    QScrollArea *scrollArea = new QScrollArea;
-    scrollArea->setObjectName("contentScroll");
-    scrollArea->setWidgetResizable(true);
-    scrollArea->setFrameShape(QFrame::NoFrame);
-    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scrollArea->setWidget(pageStack);
+pageStack->addWidget(makeScrollablePage(content));
+pageStack->addWidget(makeScrollablePage(backupsPage));
+pageStack->addWidget(makeScrollablePage(restorePage));
+pageStack->addWidget(makeScrollablePage(newBackupPage));
+pageStack->addWidget(makeScrollablePage(settingsPage));
 
-    windowLayout->addWidget(sidebar);
-    windowLayout->addWidget(scrollArea, 1);
+pageStack->setCurrentIndex(0);
+
+windowLayout->addWidget(sidebar);
+windowLayout->addWidget(pageStack, 1);
 
     connect(
         chooseVaultButton,
@@ -751,82 +887,63 @@ pageStack->setCurrentWidget(content);
         }
     );
 
-    // Dashboard navigation
-connect(
-    dashboardButton,
-    &QPushButton::clicked,
-    this,
-    [this]()
+        // Shared page navigation
+    auto navigateToPage = [this](int pageIndex)
     {
-        pageStack->setCurrentIndex(0);
+        pageStack->setCurrentIndex(pageIndex);
 
-        dashboardButton->setObjectName("activeNavigation");
-        backupsButton->setObjectName("navigationLabel");
-        restoreButton->setObjectName("navigationLabel");
+        QList<QPushButton*> navigationButtons = {
+            dashboardButton,
+            backupsButton,
+            restoreButton,
+            newBackupButton,
+            settingsButton
+        };
 
-        dashboardButton->style()->unpolish(dashboardButton);
-        dashboardButton->style()->polish(dashboardButton);
+        for (int i = 0; i < navigationButtons.size(); ++i) {
+            QPushButton *button = navigationButtons.at(i);
 
-        backupsButton->style()->unpolish(backupsButton);
-        backupsButton->style()->polish(backupsButton);
+            button->setObjectName(
+                i == pageIndex ? "activeNavigation" : "navigationLabel"
+            );
 
-        restoreButton->style()->unpolish(restoreButton);
-        restoreButton->style()->polish(restoreButton);
-    }
-);
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+        }
+    };
 
-// Backups navigation
-connect(
-    backupsButton,
-    &QPushButton::clicked,
-    this,
-    [this]()
-    {
-        pageStack->setCurrentIndex(1);
+    connect(dashboardButton, &QPushButton::clicked,
+            this, [navigateToPage]() {
+        navigateToPage(0);
+    });
 
-        dashboardButton->setObjectName("navigationLabel");
-        backupsButton->setObjectName("activeNavigation");
-        restoreButton->setObjectName("navigationLabel");
-
-        dashboardButton->style()->unpolish(dashboardButton);
-        dashboardButton->style()->polish(dashboardButton);
-
-        backupsButton->style()->unpolish(backupsButton);
-        backupsButton->style()->polish(backupsButton);
-
-        restoreButton->style()->unpolish(restoreButton);
-        restoreButton->style()->polish(restoreButton);
-
+    connect(backupsButton, &QPushButton::clicked,
+            this, [this, navigateToPage]() {
+        navigateToPage(1);
         refreshSnapshotHistory();
-    }
-);
+    });
 
-// Restore navigation
-connect(
-    restoreButton,
-    &QPushButton::clicked,
-    this,
-    [this]()
-    {
-        pageStack->setCurrentIndex(2);
-
-        dashboardButton->setObjectName("navigationLabel");
-        backupsButton->setObjectName("navigationLabel");
-        restoreButton->setObjectName("activeNavigation");
-
-        dashboardButton->style()->unpolish(dashboardButton);
-        dashboardButton->style()->polish(dashboardButton);
-
-        backupsButton->style()->unpolish(backupsButton);
-        backupsButton->style()->polish(backupsButton);
-
-        restoreButton->style()->unpolish(restoreButton);
-        restoreButton->style()->polish(restoreButton);
-
+    connect(restoreButton, &QPushButton::clicked,
+            this, [this, navigateToPage]() {
+        navigateToPage(2);
         refreshRestoreSnapshots();
-    }
-);
+    });
 
+    connect(newBackupButton, &QPushButton::clicked,
+            this, [this, navigateToPage]() {
+        navigateToPage(3);
+
+        if (snapshotNameInput->text().trimmed().isEmpty()) {
+            snapshotNameInput->setText(
+                QDateTime::currentDateTime().toString("'Backup' yyyy-MM-dd HH:mm")
+            );
+        }
+    });
+
+    connect(settingsButton, &QPushButton::clicked,
+            this, [navigateToPage]() {
+        navigateToPage(4);
+    });
     connect(
         browseRestoreDestinationButton,
         &QPushButton::clicked,
@@ -900,24 +1017,30 @@ void MainWindow::setupStyles()
         QPushButton#activeNavigation {
             background-color: #29466B;
             color: #FFFFFF;
-            padding: 12px;
+            border: 1px solid #54769D;
+            padding: 12px 14px;
             border-radius: 7px;
+            text-align: left;
             font-size: 13px;
             font-weight: 600;
         }
 
-        QPushButton#navigationLabel,
-QLabel#navigationLabel {
+        QPushButton#navigationLabel {
+            background-color: transparent;
             color: #B6C4D6;
-            padding: 11px;
+            border: 1px solid transparent;
+            padding: 12px 14px;
+            border-radius: 7px;
+            text-align: left;
             font-size: 13px;
+            font-weight: 500;
         }
 
         QPushButton#navigationLabel:hover {
-    background-color: #29466B;
-    color: #FFFFFF;
-    border-radius: 7px;
-}
+            background-color: #243B59;
+            color: #FFFFFF;
+            border: 1px solid #354F70;
+        }
         QLabel#versionLabel {
             color: #8295AF;
             font-size: 10px;
@@ -966,7 +1089,24 @@ QLabel#navigationLabel {
             border-radius: 11px;
         }
 
-        QLabel#cardTitle {
+                QFrame#statCard {
+            background-color: #FFFFFF;
+            border: 1px solid #E1E8F0;
+            border-radius: 12px;
+        }
+
+        QLabel#statHeading {
+            color: #8290A3;
+            font-size: 10px;
+            font-weight: 700;
+        }
+
+        QLabel#statValue {
+            color: #172E4D;
+            font-size: 21px;
+            font-weight: 700;
+        }
+QLabel#cardTitle {
             color: #1D2D44;
             font-size: 16px;
             font-weight: 700;
@@ -1131,10 +1271,10 @@ void MainWindow::refreshStorageUsage()
 
     const QString requestedVaultRoot = vaultSettings.vaultRoot();
 
-    storageUsedLabel->setText("Storage used: Calculating...");
-    originalSizeLabel->setText("Original data size: Calculating...");
-    spaceSavedLabel->setText("Space saved: Calculating...");
-    snapshotCountLabel->setText("Completed snapshots: Calculating...");
+    storageUsedLabel->setText("Calculating...");
+    originalSizeLabel->setText("Calculating...");
+    spaceSavedLabel->setText("Calculating...");
+    snapshotCountLabel->setText("Calculating...");
     storageProgressBar->setValue(0);
 
     refreshStorageButton->setEnabled(false);
@@ -1207,16 +1347,16 @@ void MainWindow::refreshStorageUsage()
 
                     if (!calculationOk) {
                         guard->storageUsedLabel->setText(
-                            "Storage used: Unavailable"
+                            "Unavailable"
                         );
                         guard->originalSizeLabel->setText(
-                            "Original data size: Unavailable"
+                            "Unavailable"
                         );
                         guard->spaceSavedLabel->setText(
-                            "Space saved: Unavailable"
+                            "Unavailable"
                         );
                         guard->snapshotCountLabel->setText(
-                            "Completed snapshots: Unavailable"
+                            "Unavailable"
                         );
                         guard->storageProgressBar->setValue(0);
 
@@ -1251,16 +1391,16 @@ void MainWindow::refreshStorageUsage()
                     };
 
                     guard->storageUsedLabel->setText(
-                        "Storage used: " + formatBytes(storedSize)
+                        formatBytes(storedSize)
                     );
 
                     guard->originalSizeLabel->setText(
-                        "Original data size: " + formatBytes(originalSize)
+                        formatBytes(originalSize)
                     );
 
                     if (savedBytes >= 0) {
                         guard->spaceSavedLabel->setText(
-                            QString("Space saved: %1 (%2%)")
+                            QString("%1 (%2%)")
                                 .arg(formatBytes(
                                     static_cast<std::uint64_t>(savedBytes)
                                 ))
@@ -1268,7 +1408,7 @@ void MainWindow::refreshStorageUsage()
                         );
                     } else {
                         guard->spaceSavedLabel->setText(
-                            QString("Storage overhead: %1 (%2%)")
+                            QString("Overhead: %1 (%2%)")
                                 .arg(formatBytes(
                                     static_cast<std::uint64_t>(-savedBytes)
                                 ))
@@ -1277,7 +1417,7 @@ void MainWindow::refreshStorageUsage()
                     }
 
                     guard->snapshotCountLabel->setText(
-                        QString("Completed snapshots: %1")
+                        QString("%1")
                             .arg(static_cast<qulonglong>(snapshotCount))
                     );
 
@@ -1802,7 +1942,7 @@ void MainWindow::showSelectedSnapshotFiles()
     qWarning() << "Could not open backup database while loading snapshot files:"
                << openStatus.message();
 
-    QMessageBox::warning(this, "Database Error",
+    PopupDialog::warning(this, "Database Error",
                          "Could not open backup database.");
     return;
 }
@@ -1813,7 +1953,7 @@ void MainWindow::showSelectedSnapshotFiles()
     qWarning() << "Could not load snapshot contents:"
                << result.status().message();
 
-    QMessageBox::warning(this, "Database Error",
+    PopupDialog::warning(this, "Database Error",
                          "Could not load snapshot contents.");
     statusBar()->showMessage(result.message());
     return;
@@ -1878,7 +2018,7 @@ bool MainWindow::confirmVaultChangeAllowed()
         return true;
     }
 
-    QMessageBox::information(
+    PopupDialog::information(
         this,
         "Backup In Progress",
         "The backup destination cannot be changed while a backup is running. "
@@ -1935,7 +2075,7 @@ void MainWindow::chooseVaultFolder()
         qWarning() << "Rejected backup destination:" << cleanSelected
                    << "-" << check.message;
 
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "Invalid Backup Destination",
             check.message
@@ -1966,7 +2106,7 @@ void MainWindow::chooseVaultFolder()
                 + QLocale().formattedDataSize(freeBytes) + "\n\n";
     }
 
-    QMessageBox::StandardButton reply = QMessageBox::question(
+    QMessageBox::StandardButton reply = PopupDialog::question(
         this,
         "Change Backup Destination?",
         detail
@@ -1986,7 +2126,7 @@ void MainWindow::chooseVaultFolder()
         qCritical() << "Could not save the vault location:"
                     << cleanSelected << vaultSettings.lastError();
 
-        QMessageBox::critical(
+        PopupDialog::critical(
             this,
             "Settings Error",
             vaultSettings.lastError().isEmpty()
@@ -2018,7 +2158,7 @@ void MainWindow::resetVaultFolder()
         return;
     }
 
-    QMessageBox::StandardButton reply = QMessageBox::question(
+    QMessageBox::StandardButton reply = PopupDialog::question(
         this,
         "Use Default Location?",
         "BackupVault will go back to its default location:\n"
@@ -2037,7 +2177,7 @@ void MainWindow::resetVaultFolder()
         qCritical() << "Could not restore default vault location:"
                     << vaultSettings.lastError();
 
-        QMessageBox::critical(
+        PopupDialog::critical(
             this,
             "Settings Error",
             vaultSettings.lastError()
@@ -2082,7 +2222,7 @@ void MainWindow::startBackup()
         qWarning() << "Backup destination unusable:" << vaultRoot
                    << "-" << destinationCheck.message;
 
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "Backup Destination Unavailable",
             destinationCheck.message
@@ -2093,7 +2233,7 @@ void MainWindow::startBackup()
 
     // Validate selected paths.
     if (selectedPaths.isEmpty()) {
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "No Backup Sources",
             "Please select at least one file or folder."
@@ -2103,7 +2243,7 @@ void MainWindow::startBackup()
 
     // Validate snapshot name.
     if (snapshotName.isEmpty()) {
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "Missing Snapshot Name",
             "Please enter a snapshot name."
@@ -2151,7 +2291,7 @@ statusBar()->showMessage("Backup started...");
                         guard->backupStatusLabel->setText("Status: Failed");
 guard->backupCurrentFileLabel->setText("Current file: None");
 
-                        QMessageBox::critical(
+                        PopupDialog::critical(
                             guard.data(),
                             "Backup Failed",
                             errorMessage
@@ -2271,7 +2411,7 @@ guard->backupCurrentFileLabel->setText("Current file: None");
 
                         guard->backupStatusLabel->setText("Status: Failed");
 guard->backupCurrentFileLabel->setText("Current file: None");
-                        QMessageBox::critical(
+                        PopupDialog::critical(
                             guard.data(),
                             "Backup Failed",
                             errorMessage
@@ -2330,7 +2470,7 @@ guard->statusBar()->showMessage(
     5000
 );
 
-                    QMessageBox::information(
+                    PopupDialog::information(
                         guard.data(),
                         "Backup Complete",
                         successMessage
@@ -2490,7 +2630,7 @@ void MainWindow::chooseRestoreDestination()
         cleanName == ".." ||
         cleanName.contains('/') ||
         cleanName.contains('\\')) {
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "Invalid Folder Name",
             "Please enter a valid folder name."
@@ -2501,7 +2641,7 @@ void MainWindow::chooseRestoreDestination()
     const QString destinationPath = QDir(parentFolder).filePath(cleanName);
 
     if (QFileInfo::exists(destinationPath)) {
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "Folder Already Exists",
             "The selected destination already exists. Please choose another folder name."
@@ -2527,7 +2667,7 @@ void MainWindow::startRestore()
         backupThread != nullptr ||
         storageThread != nullptr ||
         comparisonThread != nullptr) {
-        QMessageBox::information(
+        PopupDialog::information(
             this,
             "Operation In Progress",
             "Another operation is already running. Please wait."
@@ -2542,7 +2682,7 @@ void MainWindow::startRestore()
         restoreSnapshotCombo->currentData().toLongLong(&idOk);
 
     if (!idOk || snapshotId <= 0) {
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "No Snapshot Selected",
             "Please select a completed snapshot."
@@ -2555,7 +2695,7 @@ void MainWindow::startRestore()
         restoreDestinationInput->text().trimmed();
 
     if (selectedDestination.isEmpty()) {
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "Missing Destination",
             "Please choose a destination folder for the restored files."
@@ -2573,7 +2713,7 @@ void MainWindow::startRestore()
 
     if (!QFileInfo(parentPath).exists() ||
         !QFileInfo(parentPath).isDir()) {
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "Invalid Destination",
             "The parent folder does not exist or is not a directory."
@@ -2582,7 +2722,7 @@ void MainWindow::startRestore()
     }
 
     if (QFileInfo::exists(destinationPath)) {
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "Destination Already Exists",
             "The destination folder already exists. Please choose a new folder."
@@ -2594,7 +2734,7 @@ void MainWindow::startRestore()
     const QString vaultRoot = vaultSettings.vaultRoot();
 
     if (!VaultSettings::containsVault(vaultRoot)) {
-        QMessageBox::warning(
+        PopupDialog::warning(
             this,
             "Backup Vault Not Found",
             "The configured backup vault or its database could not be found."
@@ -2603,7 +2743,7 @@ void MainWindow::startRestore()
     }
 
     // Confirm before restoring.
-    const auto confirmation = QMessageBox::question(
+    const auto confirmation = PopupDialog::question(
         this,
         "Confirm Restore",
         QString(
@@ -2673,7 +2813,7 @@ void MainWindow::startRestore()
                             "Restore failed."
                         );
 
-                        QMessageBox::critical(
+                        PopupDialog::critical(
                             guard.data(),
                             "Restore Failed",
                             errorMessage
@@ -2728,7 +2868,7 @@ void MainWindow::startRestore()
                             "Restore failed."
                         );
 
-                        QMessageBox::critical(
+                        PopupDialog::critical(
                             guard.data(),
                             "Restore Failed",
                             errorMessage
@@ -2796,7 +2936,7 @@ void MainWindow::startRestore()
 
                     guard->refreshStorageUsage();
 
-                    QMessageBox::information(
+                    PopupDialog::information(
                         guard.data(),
                         "Restore Complete",
                         successMessage
