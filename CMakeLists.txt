@@ -29,3 +29,23 @@ foreach(test_src ${TEST_SOURCES})
     target_link_libraries(${test_name} PRIVATE Qt6::Widgets Qt6::Sql)
     add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
+
+# ---- Optional standalone performance benchmark ----
+option(BV_BUILD_BENCHMARKS
+    "Build the standalone BackupVault performance benchmark"
+    OFF
+)
+
+if(BV_BUILD_BENCHMARKS)
+    add_executable(benchmark_backupvault
+        bench/benchmark_main.cpp
+        bench/BenchmarkDataset.cpp
+        bench/BenchmarkRunner.cpp
+        ${LIB_SOURCES}
+        ${APP_HEADERS}
+    )
+    target_link_libraries(
+        benchmark_backupvault
+        PRIVATE Qt6::Widgets Qt6::Sql
+    )
+endif()
