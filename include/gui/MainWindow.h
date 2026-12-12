@@ -48,6 +48,7 @@ private:
     VaultSettings vaultSettings;
 
     QLabel *vaultPathLabel;
+    QLabel *dashboardVaultPathLabel;
     QPushButton *chooseVaultButton;
     QPushButton *resetVaultButton;
 
