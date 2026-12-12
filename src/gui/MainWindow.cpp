@@ -5,6 +5,7 @@
 #include "core/RestoreEngine.h"
 #include "database/DatabaseManager.h"
 #include "storage/ChunkStorage.h"
+#include "storage/SnapshotDeleter.h"
 #include "storage/BackupSizeCalculator.h"
 #include "core/ChunkIndex.h"
 #include "core/SnapshotComparator.h"
@@ -71,6 +72,7 @@ backupBytesLabel(nullptr),
             snapshotListWidget(nullptr),
       snapshotFilesWidget(nullptr),
       refreshSnapshotsButton(nullptr),
+      deleteSnapshotButton(nullptr),
      snapshotSearchInput(nullptr),
      snapshotDateFilter(nullptr),
      clearSnapshotFiltersButton(nullptr),
@@ -99,7 +101,8 @@ backupBytesLabel(nullptr),
       restoreProgressBar(nullptr),
       restoreStatusLabel(nullptr),
       restoreSummaryLabel(nullptr),
-      restoreThread(nullptr)
+      restoreThread(nullptr),
+      deleteThread(nullptr)
 {
     setupUi();
     setupStyles();
@@ -135,6 +138,11 @@ MainWindow::~MainWindow()
         backupThread->wait();
         delete backupThread;
         backupThread = nullptr;
+    }
+    if (deleteThread != nullptr) {
+        deleteThread->wait();
+        delete deleteThread;
+        deleteThread = nullptr;
     }
 }
 
@@ -608,13 +616,13 @@ selectionLayout->addWidget(backupBytesLabel);
     refreshSnapshotsButton = new QPushButton("Refresh History");
     refreshSnapshotsButton->setObjectName("secondaryButton");
 
-    QPushButton *compareSelectedButton =
-        new QPushButton("Compare Selected");
-    compareSelectedButton->setObjectName("primaryButton");
+    deleteSnapshotButton = new QPushButton("Delete Snapshot");
+    deleteSnapshotButton->setObjectName("secondaryButton");
+    deleteSnapshotButton->setEnabled(false);
 
     historyActionLayout->addWidget(refreshSnapshotsButton);
     historyActionLayout->addStretch();
-    historyActionLayout->addWidget(compareSelectedButton);
+    historyActionLayout->addWidget(deleteSnapshotButton);
 
     // Master/detail horizontal splitter
     QSplitter *historySplitter = new QSplitter(Qt::Horizontal);
@@ -784,96 +792,7 @@ selectionLayout->addWidget(backupBytesLabel);
 
     backupsTabs->addTab(comparisonTab, "Compare");
 
-    // Compare the two selected history snapshots
-    connect(
-        compareSelectedButton,
-        &QPushButton::clicked,
-        this,
-        [this, backupsTabs, comparisonTab]()
-        {
-            const QList<QListWidgetItem *> selectedItems =
-                snapshotListWidget->selectedItems();
-
-            if (selectedItems.size() != 2) {
-                statusBar()->showMessage(
-                    "Please select exactly two snapshots in History.",
-                    5000
-                );
-                return;
-            }
-
-            bool firstIdOk = false;
-            bool secondIdOk = false;
-
-            const qlonglong firstId =
-                selectedItems[0]->data(Qt::UserRole).toLongLong(
-                    &firstIdOk
-                );
-
-            const qlonglong secondId =
-                selectedItems[1]->data(Qt::UserRole).toLongLong(
-                    &secondIdOk
-                );
-
-            if (!firstIdOk || !secondIdOk ||
-                firstId <= 0 || secondId <= 0) {
-                statusBar()->showMessage(
-                    "The selected snapshots are not valid.",
-                    5000
-                );
-                return;
-            }
-
-            const QDateTime firstDate =
-                selectedItems[0]->data(Qt::UserRole + 2).toDateTime();
-
-            const QDateTime secondDate =
-                selectedItems[1]->data(Qt::UserRole + 2).toDateTime();
-
-            const bool firstIsOlder =
-                firstDate.isValid() && secondDate.isValid()
-                    ? (firstDate == secondDate
-                        ? firstId < secondId
-                        : firstDate < secondDate)
-                    : firstId < secondId;
-
-            const qlonglong olderId =
-                firstIsOlder ? firstId : secondId;
-
-            const qlonglong newerId =
-                firstIsOlder ? secondId : firstId;
-
-            const int olderIndex =
-                olderSnapshotCombo->findData(olderId);
-
-            const int newerIndex =
-                newerSnapshotCombo->findData(newerId);
-
-            if (olderIndex < 0 || newerIndex < 0) {
-                statusBar()->showMessage(
-                    "Could not find the selected snapshots in the comparison lists.",
-                    5000
-                );
-                return;
-            }
-
-            olderSnapshotCombo->setCurrentIndex(olderIndex);
-            newerSnapshotCombo->setCurrentIndex(newerIndex);
-
-            comparisonStatusLabel->setText(
-                "Selected snapshots are ready. Click Compare Snapshots."
-            );
-
-            backupsTabs->setCurrentWidget(comparisonTab);
-
-            statusBar()->showMessage(
-                "Snapshots selected. Ready to compare.",
-                5000
-            );
-        }
-    );
-
-    backupsLayout->addWidget(backupsTabs, 1);
+        backupsLayout->addWidget(backupsTabs, 1);
 // ---------------- Restore page ----------------
 
 QWidget *restorePage = new QWidget;
@@ -1012,6 +931,8 @@ windowLayout->addWidget(pageStack, 1);
         &MainWindow::refreshSnapshotHistory
     );
 
+    connect(deleteSnapshotButton, &QPushButton::clicked, this, &MainWindow::deleteSelectedSnapshot);
+
     connect(
         compareSnapshotsButton,
         &QPushButton::clicked,
@@ -1133,6 +1054,27 @@ windowLayout->addWidget(pageStack, 1);
         {
             Q_UNUSED(current);
             showSelectedSnapshotFiles();
+        }
+    );
+    connect(
+        snapshotListWidget,
+        &QListWidget::itemSelectionChanged,
+        this,
+        [this]()
+        {
+            const bool oneSelected =
+                snapshotListWidget->selectedItems().size() == 1;
+
+            const bool workersIdle =
+                backupThread == nullptr &&
+                storageThread == nullptr &&
+                comparisonThread == nullptr &&
+                restoreThread == nullptr &&
+                deleteThread == nullptr;
+
+            deleteSnapshotButton->setEnabled(
+                oneSelected && workersIdle
+            );
         }
     );
 
@@ -1504,7 +1446,7 @@ QLabel#cardTitle {
 void MainWindow::refreshStorageUsage()
 {
     // Never calculate storage while a backup is modifying the vault.
-    if (backupThread != nullptr || comparisonThread != nullptr || restoreThread != nullptr) {
+    if (backupThread != nullptr || comparisonThread != nullptr || restoreThread != nullptr || deleteThread != nullptr) {
         storageRefreshPending = true;
         statusBar()->showMessage(
             "Storage usage will refresh after the backup completes."
@@ -1731,7 +1673,8 @@ void MainWindow::compareSnapshots()
     if (comparisonThread != nullptr ||
         backupThread != nullptr ||
         storageThread != nullptr ||
-        restoreThread != nullptr) {
+        restoreThread != nullptr ||
+        deleteThread != nullptr) {
         comparisonStatusLabel->setText(
             "Another operation is already running. Please wait."
         );
@@ -2254,6 +2197,232 @@ void MainWindow::showSelectedSnapshotFiles()
     }
 }
 
+void MainWindow::deleteSelectedSnapshot()
+{
+    QListWidgetItem *selectedItem =
+        snapshotListWidget->currentItem();
+
+    if (selectedItem == nullptr ||
+        snapshotListWidget->selectedItems().size() != 1) {
+        return;
+    }
+
+    bool idOk = false;
+    const qlonglong snapshotId =
+        selectedItem->data(Qt::UserRole).toLongLong(&idOk);
+
+    if (!idOk || snapshotId <= 0) {
+        return;
+    }
+
+    if (backupThread != nullptr ||
+        storageThread != nullptr ||
+        comparisonThread != nullptr ||
+        restoreThread != nullptr ||
+        deleteThread != nullptr) {
+        return;
+    }
+
+    const QString snapshotName =
+        selectedItem->data(Qt::UserRole + 1).toString();
+
+    const QVariant dateValue =
+        selectedItem->data(Qt::UserRole + 2);
+
+    const QDateTime snapshotDate = dateValue.toDateTime();
+
+    const QString dateText = snapshotDate.isValid()
+        ? snapshotDate.toLocalTime().toString("dd MMM yyyy, hh:mm AP")
+        : "Date unavailable";
+
+    const QString message = QString(
+        "Are you sure you want to permanently delete this snapshot?\n\n"
+        "Snapshot: %1\n"
+        "Date: %2\n\n"
+        "This action cannot be undone.\n"
+        "Chunks shared with other snapshots will be retained."
+    ).arg(snapshotName, dateText);
+
+    const QMessageBox::StandardButton answer =
+        PopupDialog::question(
+            this,
+            "Delete Snapshot?",
+            message,
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No
+        );
+
+    if (answer != QMessageBox::Yes) {
+        return;
+    }
+
+    const QString requestedVaultRoot =
+        vaultSettings.vaultRoot();
+
+    deleteSnapshotButton->setEnabled(false);
+    refreshSnapshotsButton->setEnabled(false);
+
+    statusBar()->showMessage("Deleting snapshot...");
+
+    QPointer<MainWindow> guard(this);
+
+    QThread *thread = QThread::create(
+        [guard, requestedVaultRoot, snapshotId]()
+        {
+            DatabaseManager database(requestedVaultRoot);
+
+            Status openStatus = database.open();
+
+            if (!openStatus.isOk()) {
+                const QString errorMessage = openStatus.message();
+
+                if (!guard) return;
+
+                QMetaObject::invokeMethod(
+                    guard.data(),
+                    [guard, errorMessage]()
+                    {
+                        if (!guard) return;
+
+                        PopupDialog::critical(
+                            guard.data(),
+                            "Deletion Failed",
+                            errorMessage
+                        );
+
+                        guard->statusBar()->showMessage(
+                            "Snapshot deletion failed.",
+                            5000
+                        );
+                    },
+                    Qt::QueuedConnection
+                );
+
+                return;
+            }
+
+            ChunkStorage storage(requestedVaultRoot);
+
+            bv::SnapshotDeleter deleter(
+                requestedVaultRoot,
+                database,
+                storage
+            );
+
+            auto result = deleter.deleteSnapshot(snapshotId);
+
+            database.close();
+
+            if (!result.isOk()) {
+                const QString errorMessage = result.message();
+
+                if (!guard) return;
+
+                QMetaObject::invokeMethod(
+                    guard.data(),
+                    [guard, errorMessage]()
+                    {
+                        if (!guard) return;
+
+                        PopupDialog::critical(
+                            guard.data(),
+                            "Deletion Failed",
+                            errorMessage
+                        );
+
+                        guard->statusBar()->showMessage(
+                            "Snapshot deletion failed.",
+                            5000
+                        );
+                    },
+                    Qt::QueuedConnection
+                );
+
+                return;
+            }
+
+            const bv::DeleteSummary summary = result.value();
+
+            QString successMessage = QString(
+                "Snapshot deleted successfully!\n\n"
+                "Entries removed: %1\n"
+                "Chunks deleted: %2\n"
+                "Storage freed: %3"
+            )
+            .arg(static_cast<qulonglong>(summary.entriesRemoved))
+            .arg(static_cast<qulonglong>(summary.chunksDeleted))
+            .arg(
+                QLocale().formattedDataSize(
+                    static_cast<qint64>(summary.bytesFreed)
+                )
+            );
+
+            if (!summary.warnings.empty()) {
+                successMessage += "\n\nWarnings:";
+
+                for (const QString &warning : summary.warnings) {
+                    successMessage += "\n- " + warning;
+                }
+            }
+
+            const bool hasWarnings = !summary.warnings.empty();
+
+            if (!guard) return;
+
+            QMetaObject::invokeMethod(
+                guard.data(),
+                [guard, successMessage, hasWarnings]()
+                {
+                    if (!guard) return;
+
+                    if (hasWarnings) {
+                        PopupDialog::warning(
+                            guard.data(),
+                            "Snapshot Deleted with Warnings",
+                            successMessage
+                        );
+                    }
+                    else {
+                        PopupDialog::information(
+                            guard.data(),
+                            "Snapshot Deleted",
+                            successMessage
+                        );
+                    }
+
+                    guard->statusBar()->showMessage(
+                        "Snapshot deleted successfully.",
+                        5000
+                    );
+                },
+                Qt::QueuedConnection
+            );
+        }
+    );
+
+    deleteThread = thread;
+
+    connect(
+        thread,
+        &QThread::finished,
+        this,
+        [this, thread]()
+        {
+            if (deleteThread == thread) {
+                deleteThread = nullptr;
+            }
+
+            refreshSnapshotsButton->setEnabled(true);
+
+            refreshSnapshotHistory();
+            refreshStorageUsage();
+
+            thread->deleteLater();
+        }
+    );
+
+    thread->start();
+}
 void MainWindow::updateVaultLocation()
 {
     const QString path = vaultSettings.vaultRoot();
@@ -2277,7 +2446,7 @@ void MainWindow::updateVaultLocation()
     dashboardVaultPathLabel->setToolTip(path);
 
     const bool workersIdle =
-        backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr && restoreThread == nullptr;
+        backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr && restoreThread == nullptr && deleteThread == nullptr;
 
     resetVaultButton->setEnabled(
         vaultSettings.isCustomRoot() && workersIdle
@@ -2287,7 +2456,7 @@ void MainWindow::updateVaultLocation()
 
 bool MainWindow::confirmVaultChangeAllowed()
 {
-    if (backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr && restoreThread == nullptr) {
+    if (backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr && restoreThread == nullptr && deleteThread == nullptr) {
         return true;
     }
 
@@ -2473,7 +2642,7 @@ void MainWindow::resetVaultFolder()
 void MainWindow::startBackup()
 {
     // Prevent starting another backup while one is running.
-    if (backupThread != nullptr || storageThread != nullptr || comparisonThread != nullptr || restoreThread != nullptr) {
+    if (backupThread != nullptr || storageThread != nullptr || comparisonThread != nullptr || restoreThread != nullptr || deleteThread != nullptr) {
         return;
     }
 
@@ -2939,7 +3108,8 @@ void MainWindow::startRestore()
     if (restoreThread != nullptr ||
         backupThread != nullptr ||
         storageThread != nullptr ||
-        comparisonThread != nullptr) {
+        comparisonThread != nullptr ||
+        deleteThread != nullptr) {
         PopupDialog::information(
             this,
             "Operation In Progress",
