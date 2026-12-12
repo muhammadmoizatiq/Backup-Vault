@@ -7,6 +7,11 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPainter>
+#include <QPixmap>
+#include <QPen>
+#include <QColor>
+#include <QIcon>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMessageBox>
@@ -159,13 +164,32 @@ QStringList FileSelectionWidget::selectedPaths() const
 void FileSelectionWidget::markPathsBackedUp(
     const QStringList &backedUpPaths)
 {
+    QPixmap checkPixmap(20, 20);
+    checkPixmap.fill(Qt::transparent);
+
+    QPainter painter(&checkPixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    QPen pen(QColor("#16A34A"));
+    pen.setWidth(3);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+
+    painter.setPen(pen);
+    painter.drawLine(4, 10, 8, 14);
+    painter.drawLine(8, 14, 17, 5);
+    painter.end();
+
+    const QIcon backedUpIcon(checkPixmap);
+
     for (int i = 0; i < paths.size(); ++i)
     {
         if (backedUpPaths.contains(paths[i]))
         {
-            pathList->item(i)->setText(
-                paths[i] + "  [âœ“ Backed up]"
-            );
+            QListWidgetItem *item = pathList->item(i);
+            item->setText(paths[i]);
+            item->setIcon(backedUpIcon);
+            item->setToolTip(paths[i] + " - Backed up");
         }
     }
 }

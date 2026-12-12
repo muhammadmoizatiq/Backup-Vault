@@ -17,6 +17,8 @@
 #include <QStyle>
 
 #include <QScrollArea>
+#include <QTabWidget>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QThread>
 #include <QMetaObject>
@@ -48,6 +50,7 @@ namespace bv {
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent),
       vaultPathLabel(nullptr),
+      dashboardVaultPathLabel(nullptr),
       chooseVaultButton(nullptr),
       resetVaultButton(nullptr),
       fileSelectionWidget(nullptr),
@@ -237,48 +240,30 @@ void MainWindow::setupUi()
 
     contentLayout->addLayout(headerLayout);
 
-    // Vault location card
+    // Current vault location card
     QFrame *vaultCard = new QFrame;
     vaultCard->setObjectName("card");
 
     QVBoxLayout *vaultLayout = new QVBoxLayout(vaultCard);
     vaultLayout->setContentsMargins(22, 16, 22, 16);
-    vaultLayout->setSpacing(12);
+    vaultLayout->setSpacing(10);
 
-    QLabel *vaultHeading = new QLabel("Vault storage");
+    QLabel *vaultHeading = new QLabel("Current Vault Location");
     vaultHeading->setObjectName("cardTitle");
 
     QLabel *vaultDescription = new QLabel(
-        "Choose where BackupVault will store its database and backup chunks."
+        "Your backup database and stored chunks are located here."
     );
     vaultDescription->setObjectName("cardDescription");
 
-    QHBoxLayout *vaultPathLayout = new QHBoxLayout;
-    vaultPathLayout->setSpacing(12);
-
-    vaultPathLabel = new QLabel;
-    vaultPathLabel->setObjectName("vaultPath");
-    vaultPathLabel->setWordWrap(true);
-    vaultPathLabel->setMinimumHeight(42);
-
-    chooseVaultButton = new QPushButton("Choose location");
-    chooseVaultButton->setObjectName("primaryButton");
-    chooseVaultButton->setCursor(Qt::PointingHandCursor);
-
-    resetVaultButton = new QPushButton("Use default");
-    resetVaultButton->setObjectName("secondaryButton");
-    resetVaultButton->setCursor(Qt::PointingHandCursor);
-    resetVaultButton->setToolTip(
-        "Go back to the default backup location."
-    );
-
-    vaultPathLayout->addWidget(vaultPathLabel, 1);
-    vaultPathLayout->addWidget(resetVaultButton);
-    vaultPathLayout->addWidget(chooseVaultButton);
+    dashboardVaultPathLabel = new QLabel;
+    dashboardVaultPathLabel->setObjectName("vaultPath");
+    dashboardVaultPathLabel->setWordWrap(true);
+    dashboardVaultPathLabel->setMinimumHeight(42);
 
     vaultLayout->addWidget(vaultHeading);
     vaultLayout->addWidget(vaultDescription);
-    vaultLayout->addLayout(vaultPathLayout);
+    vaultLayout->addWidget(dashboardVaultPathLabel);
 
     contentLayout->addWidget(vaultCard);
         // Dashboard statistics
@@ -441,19 +426,50 @@ void MainWindow::setupUi()
     settingsStorageLayout->setContentsMargins(22, 18, 22, 18);
     settingsStorageLayout->setSpacing(10);
 
-    QLabel *settingsStorageHeading = new QLabel("Storage management");
+    QLabel *settingsStorageHeading = new QLabel("Vault Storage Location");
     settingsStorageHeading->setObjectName("cardTitle");
 
     QLabel *settingsStorageDescription = new QLabel(
-        "Your vault location can be viewed and managed from the Dashboard. "
-        "You can choose a custom location or restore the default location."
+        "Choose where BackupVault stores its database and backup chunks."
     );
     settingsStorageDescription->setObjectName("cardDescription");
     settingsStorageDescription->setWordWrap(true);
 
+    vaultPathLabel = new QLabel;
+    vaultPathLabel->setObjectName("vaultPath");
+    vaultPathLabel->setWordWrap(true);
+    vaultPathLabel->setMinimumHeight(52);
+
+    QHBoxLayout *vaultSettingsButtonLayout = new QHBoxLayout;
+    vaultSettingsButtonLayout->setSpacing(10);
+
+    chooseVaultButton = new QPushButton("Choose Location");
+    chooseVaultButton->setObjectName("primaryButton");
+    chooseVaultButton->setCursor(Qt::PointingHandCursor);
+
+    resetVaultButton = new QPushButton("Use Default");
+    resetVaultButton->setObjectName("secondaryButton");
+    resetVaultButton->setCursor(Qt::PointingHandCursor);
+    resetVaultButton->setToolTip(
+        "Restore the default backup storage location."
+    );
+
+    vaultSettingsButtonLayout->addWidget(resetVaultButton);
+    vaultSettingsButtonLayout->addWidget(chooseVaultButton);
+    vaultSettingsButtonLayout->addStretch();
+
+    QLabel *vaultSafetyNote = new QLabel(
+        "Changing the location does not move or delete backups stored "
+        "in the previous location."
+    );
+    vaultSafetyNote->setObjectName("cardDescription");
+    vaultSafetyNote->setWordWrap(true);
+
     settingsStorageLayout->addWidget(settingsStorageHeading);
     settingsStorageLayout->addWidget(settingsStorageDescription);
-
+    settingsStorageLayout->addWidget(vaultPathLabel);
+    settingsStorageLayout->addLayout(vaultSettingsButtonLayout);
+    settingsStorageLayout->addWidget(vaultSafetyNote);
     settingsLayout->addWidget(settingsStorageCard);
     settingsLayout->addStretch();
     // File selection card
@@ -520,19 +536,51 @@ selectionLayout->addWidget(backupBytesLabel);
     newBackupLayout->addWidget(selectionCard);
     newBackupLayout->addStretch();
 
-    // Snapshot History card
+    // ---------------- Backups page ----------------
+
+    QWidget *backupsPage = new QWidget;
+    backupsPage->setObjectName("content");
+
+    QVBoxLayout *backupsLayout = new QVBoxLayout(backupsPage);
+    backupsLayout->setContentsMargins(32, 24, 32, 20);
+    backupsLayout->setSpacing(16);
+
+    QLabel *backupsTitle = new QLabel("Backups");
+    backupsTitle->setObjectName("pageTitle");
+
+    QLabel *backupsSubtitle = new QLabel(
+        "Browse your previous backups and compare snapshots."
+    );
+    backupsSubtitle->setObjectName("pageSubtitle");
+
+    backupsLayout->addWidget(backupsTitle);
+    backupsLayout->addWidget(backupsSubtitle);
+
+    // Main History and Compare tabs
+    QTabWidget *backupsTabs = new QTabWidget;
+    backupsTabs->setDocumentMode(true);
+
+    // ================= History tab =================
+
+    QWidget *historyTab = new QWidget;
+    QVBoxLayout *historyLayout = new QVBoxLayout(historyTab);
+    historyLayout->setContentsMargins(12, 12, 12, 12);
+
     QFrame *historyCard = new QFrame;
     historyCard->setObjectName("card");
 
-    QVBoxLayout *historyLayout = new QVBoxLayout(historyCard);
+    QVBoxLayout *historyCardLayout = new QVBoxLayout(historyCard);
+    historyCardLayout->setContentsMargins(22, 18, 22, 18);
+    historyCardLayout->setSpacing(12);
 
     QLabel *historyTitle = new QLabel("Snapshot History");
     historyTitle->setObjectName("cardTitle");
 
     QLabel *historyDescription = new QLabel(
-        "View your previous backups and their contents."
+        "Select a snapshot to view its contents. Select two snapshots to compare them."
     );
     historyDescription->setObjectName("cardDescription");
+    historyDescription->setWordWrap(true);
 
     // Snapshot search and date filters
     QHBoxLayout *filterLayout = new QHBoxLayout;
@@ -548,161 +596,284 @@ selectionLayout->addWidget(backupBytesLabel);
     snapshotDateFilter->addItem("Last 30 Days", "30");
 
     clearSnapshotFiltersButton = new QPushButton("Clear Filters");
+    clearSnapshotFiltersButton->setObjectName("secondaryButton");
 
     filterLayout->addWidget(snapshotSearchInput, 2);
     filterLayout->addWidget(snapshotDateFilter, 1);
     filterLayout->addWidget(clearSnapshotFiltersButton);
 
+    // History action buttons
+    QHBoxLayout *historyActionLayout = new QHBoxLayout;
+
     refreshSnapshotsButton = new QPushButton("Refresh History");
+    refreshSnapshotsButton->setObjectName("secondaryButton");
+
+    QPushButton *compareSelectedButton =
+        new QPushButton("Compare Selected");
+    compareSelectedButton->setObjectName("primaryButton");
+
+    historyActionLayout->addWidget(refreshSnapshotsButton);
+    historyActionLayout->addStretch();
+    historyActionLayout->addWidget(compareSelectedButton);
+
+    // Master/detail horizontal splitter
+    QSplitter *historySplitter = new QSplitter(Qt::Horizontal);
+    historySplitter->setChildrenCollapsible(false);
 
     snapshotListWidget = new QListWidget;
-    snapshotListWidget->setMinimumHeight(140);
+    snapshotListWidget->setSelectionMode(
+        QAbstractItemView::ExtendedSelection
+    );
+    snapshotListWidget->setMinimumWidth(220);
+
+    QFrame *contentsPanel = new QFrame;
+    contentsPanel->setObjectName("card");
+
+    QVBoxLayout *contentsLayout = new QVBoxLayout(contentsPanel);
+    contentsLayout->setContentsMargins(16, 14, 16, 14);
+    contentsLayout->setSpacing(10);
 
     QLabel *contentsTitle = new QLabel("Snapshot Contents");
     contentsTitle->setObjectName("cardTitle");
 
     snapshotFilesWidget = new QListWidget;
-    snapshotFilesWidget->setMinimumHeight(140);
 
-    historyLayout->addWidget(historyTitle);
-    historyLayout->addWidget(historyDescription);
-    historyLayout->addLayout(filterLayout);
-    historyLayout->addWidget(refreshSnapshotsButton);
-    historyLayout->addWidget(snapshotListWidget);
-    historyLayout->addWidget(contentsTitle);
-    historyLayout->addWidget(snapshotFilesWidget);
+    contentsLayout->addWidget(contentsTitle);
+    contentsLayout->addWidget(snapshotFilesWidget, 1);
 
-    // ---------------- Backups page ----------------
+    QFrame *snapshotListPanel = new QFrame;
+    snapshotListPanel->setObjectName("card");
 
-QWidget *backupsPage = new QWidget;
-backupsPage->setObjectName("content");
+    QVBoxLayout *snapshotListLayout =
+        new QVBoxLayout(snapshotListPanel);
+    snapshotListLayout->setContentsMargins(12, 12, 12, 12);
+    snapshotListLayout->addWidget(snapshotListWidget);
 
-QVBoxLayout *backupsLayout = new QVBoxLayout(backupsPage);
-backupsLayout->setContentsMargins(32, 24, 32, 20);
-backupsLayout->setSpacing(16);
+    historySplitter->addWidget(snapshotListPanel);
+    historySplitter->addWidget(contentsPanel);
+    historySplitter->setStretchFactor(0, 1);
+    historySplitter->setStretchFactor(1, 2);
+    historySplitter->setSizes({300, 600});
 
-// Page heading
-QLabel *backupsTitle = new QLabel("Backups");
-backupsTitle->setObjectName("pageTitle");
+    historyCardLayout->addWidget(historyTitle);
+    historyCardLayout->addWidget(historyDescription);
+    historyCardLayout->addLayout(filterLayout);
+    historyCardLayout->addLayout(historyActionLayout);
+    historyCardLayout->addWidget(historySplitter, 1);
 
-QLabel *backupsSubtitle = new QLabel(
-    "Browse your previous backups and explore their contents."
-);
-backupsSubtitle->setObjectName("pageSubtitle");
+    historyLayout->addWidget(historyCard, 1);
 
-backupsLayout->addWidget(backupsTitle);
-backupsLayout->addWidget(backupsSubtitle);
+    backupsTabs->addTab(historyTab, "History");
 
-// Move the existing history card to this page
-backupsLayout->addWidget(historyCard);
+    // ================= Compare tab =================
 
-// Snapshot Comparison card
-QFrame *comparisonCard = new QFrame;
-comparisonCard->setObjectName("card");
+    QWidget *comparisonTab = new QWidget;
+    QVBoxLayout *comparisonTabLayout =
+        new QVBoxLayout(comparisonTab);
+    comparisonTabLayout->setContentsMargins(12, 12, 12, 12);
 
-QVBoxLayout *comparisonLayout = new QVBoxLayout(comparisonCard);
-comparisonLayout->setContentsMargins(22, 18, 22, 18);
-comparisonLayout->setSpacing(12);
+    QFrame *comparisonCard = new QFrame;
+    comparisonCard->setObjectName("card");
 
-QLabel *comparisonTitle = new QLabel("Snapshot Comparison");
-comparisonTitle->setObjectName("cardTitle");
+    QVBoxLayout *comparisonLayout =
+        new QVBoxLayout(comparisonCard);
+    comparisonLayout->setContentsMargins(22, 18, 22, 18);
+    comparisonLayout->setSpacing(12);
 
-QLabel *comparisonDescription = new QLabel(
-    "Compare two snapshots to see which files were added, deleted, or modified."
-);
-comparisonDescription->setObjectName("cardDescription");
+// Compact snapshot selection controls
+    olderSnapshotCombo = new QComboBox;
+    olderSnapshotCombo->setObjectName("snapshotSelectionCombo");
+    olderSnapshotCombo->setMinimumHeight(38);
+    olderSnapshotCombo->setMinimumWidth(0);
 
-        // Snapshot selection controls
-        QVBoxLayout *comparisonSelectionLayout = new QVBoxLayout;
-        comparisonSelectionLayout->setSpacing(10);
+    newerSnapshotCombo = new QComboBox;
+    newerSnapshotCombo->setObjectName("snapshotSelectionCombo");
+    newerSnapshotCombo->setMinimumHeight(38);
+    newerSnapshotCombo->setMinimumWidth(0);
 
-        QHBoxLayout *snapshotPairLayout = new QHBoxLayout;
-        snapshotPairLayout->setSpacing(12);
+    QLabel *olderSnapshotLabel = new QLabel("OLDER SNAPSHOT");
+    olderSnapshotLabel->setObjectName("snapshotFieldLabel");
 
-        olderSnapshotCombo = new QComboBox;
-        olderSnapshotCombo->setMinimumWidth(180);
-        olderSnapshotCombo->setMinimumHeight(38);
+    QLabel *newerSnapshotLabel = new QLabel("NEWER SNAPSHOT");
+    newerSnapshotLabel->setObjectName("snapshotFieldLabel");
 
-        newerSnapshotCombo = new QComboBox;
-        newerSnapshotCombo->setMinimumWidth(180);
-        newerSnapshotCombo->setMinimumHeight(38);
+    QVBoxLayout *olderSelectionLayout = new QVBoxLayout;
+    olderSelectionLayout->setSpacing(4);
+    olderSelectionLayout->addWidget(olderSnapshotLabel);
+    olderSelectionLayout->addWidget(olderSnapshotCombo);
 
-        QLabel *olderSnapshotLabel = new QLabel("Older Snapshot");
-        QLabel *newerSnapshotLabel = new QLabel("Newer Snapshot");
+    QVBoxLayout *newerSelectionLayout = new QVBoxLayout;
+    newerSelectionLayout->setSpacing(4);
+    newerSelectionLayout->addWidget(newerSnapshotLabel);
+    newerSelectionLayout->addWidget(newerSnapshotCombo);
 
-        snapshotPairLayout->addWidget(olderSnapshotLabel);
-        snapshotPairLayout->addWidget(olderSnapshotCombo, 1);
-        snapshotPairLayout->addWidget(newerSnapshotLabel);
-        snapshotPairLayout->addWidget(newerSnapshotCombo, 1);
+    QLabel *snapshotDirectionLabel = new QLabel("VS");
+    snapshotDirectionLabel->setObjectName("snapshotFieldLabel");
+    snapshotDirectionLabel->setAlignment(Qt::AlignCenter);
 
-        QHBoxLayout *comparisonButtonLayout = new QHBoxLayout;
-        comparisonButtonLayout->setSpacing(10);
+    compareSnapshotsButton = new QPushButton("Compare");
+    compareSnapshotsButton->setObjectName("primaryButton");
+    compareSnapshotsButton->setMinimumHeight(38);
 
-        compareSnapshotsButton = new QPushButton("Compare Snapshots");
-        compareSnapshotsButton->setObjectName("primaryButton");
-        compareSnapshotsButton->setMinimumHeight(38);
+    refreshComparisonSnapshotsButton =
+        new QPushButton("Refresh");
+    refreshComparisonSnapshotsButton->setObjectName("secondaryButton");
+    refreshComparisonSnapshotsButton->setMinimumHeight(38);
 
-        refreshComparisonSnapshotsButton = new QPushButton("Refresh Snapshots");
-        refreshComparisonSnapshotsButton->setObjectName("secondaryButton");
-        refreshComparisonSnapshotsButton->setMinimumHeight(38);
+    QHBoxLayout *snapshotPairLayout = new QHBoxLayout;
+    snapshotPairLayout->setSpacing(10);
+    snapshotPairLayout->addLayout(olderSelectionLayout, 1);
+    snapshotPairLayout->addWidget(snapshotDirectionLabel);
+    snapshotPairLayout->addLayout(newerSelectionLayout, 1);
+    snapshotPairLayout->addWidget(compareSnapshotsButton);
+    snapshotPairLayout->addWidget(refreshComparisonSnapshotsButton);
+    // Comparison summary counters
+    QHBoxLayout *comparisonSummaryLayout = new QHBoxLayout;
 
-        comparisonButtonLayout->addStretch();
-        comparisonButtonLayout->addWidget(compareSnapshotsButton);
-        comparisonButtonLayout->addWidget(refreshComparisonSnapshotsButton);
+    addedCountLabel = new QLabel("Added: 0");
+    deletedCountLabel = new QLabel("Deleted: 0");
+    modifiedCountLabel = new QLabel("Modified: 0");
+    unchangedCountLabel = new QLabel("Unchanged: 0");
 
-        comparisonSelectionLayout->addLayout(snapshotPairLayout);
-        comparisonSelectionLayout->addLayout(comparisonButtonLayout);
-// Comparison summary counters
-QHBoxLayout *comparisonSummaryLayout = new QHBoxLayout;
+    comparisonSummaryLayout->addWidget(addedCountLabel);
+    comparisonSummaryLayout->addWidget(deletedCountLabel);
+    comparisonSummaryLayout->addWidget(modifiedCountLabel);
+    comparisonSummaryLayout->addWidget(unchangedCountLabel);
+    comparisonSummaryLayout->addStretch();
 
-addedCountLabel = new QLabel("Added: 0");
-deletedCountLabel = new QLabel("Deleted: 0");
-modifiedCountLabel = new QLabel("Modified: 0");
-unchangedCountLabel = new QLabel("Unchanged: 0");
+    // Comparison status
+    comparisonStatusLabel = new QLabel(
+        "Select two snapshots to compare."
+    );
+    comparisonStatusLabel->setObjectName("cardDescription");
+    comparisonStatusLabel->setWordWrap(true);
 
-comparisonSummaryLayout->addWidget(addedCountLabel);
-comparisonSummaryLayout->addWidget(deletedCountLabel);
-comparisonSummaryLayout->addWidget(modifiedCountLabel);
-comparisonSummaryLayout->addWidget(unchangedCountLabel);
-comparisonSummaryLayout->addStretch();
+    // Comparison results table
+    comparisonResultsTable = new QTableWidget(0, 4);
+    comparisonResultsTable->setHorizontalHeaderLabels(
+        {"Change", "File Path", "Old Size", "New Size"}
+    );
 
-// Comparison status
-comparisonStatusLabel = new QLabel("Select two snapshots to compare.");
-comparisonStatusLabel->setObjectName("cardDescription");
-comparisonStatusLabel->setWordWrap(true);
+    comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
+        0, QHeaderView::ResizeToContents
+    );
+    comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
+        1, QHeaderView::Stretch
+    );
+    comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
+        2, QHeaderView::ResizeToContents
+    );
+    comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
+        3, QHeaderView::ResizeToContents
+    );
 
-// Comparison results table
-comparisonResultsTable = new QTableWidget(0, 4);
-comparisonResultsTable->setHorizontalHeaderLabels(
-    {"Change", "File Path", "Old Size", "New Size"}
-);
-comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
-    0, QHeaderView::ResizeToContents
-);
-comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
-    1, QHeaderView::Stretch
-);
-comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
-    2, QHeaderView::ResizeToContents
-);
-comparisonResultsTable->horizontalHeader()->setSectionResizeMode(
-    3, QHeaderView::ResizeToContents
-);
-comparisonResultsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
-comparisonResultsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
-comparisonResultsTable->setAlternatingRowColors(true);
-comparisonResultsTable->setMinimumHeight(260);
+    comparisonResultsTable->setEditTriggers(
+        QAbstractItemView::NoEditTriggers
+    );
+    comparisonResultsTable->setSelectionBehavior(
+        QAbstractItemView::SelectRows
+    );
+    comparisonResultsTable->setAlternatingRowColors(true);
 
-comparisonLayout->addWidget(comparisonTitle);
-comparisonLayout->addWidget(comparisonDescription);
-comparisonLayout->addLayout(comparisonSelectionLayout);
-comparisonLayout->addLayout(comparisonSummaryLayout);
-comparisonLayout->addWidget(comparisonStatusLabel);
-comparisonLayout->addWidget(comparisonResultsTable);
+    comparisonLayout->addLayout(snapshotPairLayout);
+    comparisonLayout->addLayout(comparisonSummaryLayout);
+    comparisonLayout->addWidget(comparisonStatusLabel);
+    comparisonLayout->addWidget(comparisonResultsTable, 1);
 
-backupsLayout->addWidget(comparisonCard);
-backupsLayout->addStretch();
+    comparisonTabLayout->addWidget(comparisonCard, 1);
 
+    backupsTabs->addTab(comparisonTab, "Compare");
+
+    // Compare the two selected history snapshots
+    connect(
+        compareSelectedButton,
+        &QPushButton::clicked,
+        this,
+        [this, backupsTabs, comparisonTab]()
+        {
+            const QList<QListWidgetItem *> selectedItems =
+                snapshotListWidget->selectedItems();
+
+            if (selectedItems.size() != 2) {
+                statusBar()->showMessage(
+                    "Please select exactly two snapshots in History.",
+                    5000
+                );
+                return;
+            }
+
+            bool firstIdOk = false;
+            bool secondIdOk = false;
+
+            const qlonglong firstId =
+                selectedItems[0]->data(Qt::UserRole).toLongLong(
+                    &firstIdOk
+                );
+
+            const qlonglong secondId =
+                selectedItems[1]->data(Qt::UserRole).toLongLong(
+                    &secondIdOk
+                );
+
+            if (!firstIdOk || !secondIdOk ||
+                firstId <= 0 || secondId <= 0) {
+                statusBar()->showMessage(
+                    "The selected snapshots are not valid.",
+                    5000
+                );
+                return;
+            }
+
+            const QDateTime firstDate =
+                selectedItems[0]->data(Qt::UserRole + 2).toDateTime();
+
+            const QDateTime secondDate =
+                selectedItems[1]->data(Qt::UserRole + 2).toDateTime();
+
+            const bool firstIsOlder =
+                firstDate.isValid() && secondDate.isValid()
+                    ? (firstDate == secondDate
+                        ? firstId < secondId
+                        : firstDate < secondDate)
+                    : firstId < secondId;
+
+            const qlonglong olderId =
+                firstIsOlder ? firstId : secondId;
+
+            const qlonglong newerId =
+                firstIsOlder ? secondId : firstId;
+
+            const int olderIndex =
+                olderSnapshotCombo->findData(olderId);
+
+            const int newerIndex =
+                newerSnapshotCombo->findData(newerId);
+
+            if (olderIndex < 0 || newerIndex < 0) {
+                statusBar()->showMessage(
+                    "Could not find the selected snapshots in the comparison lists.",
+                    5000
+                );
+                return;
+            }
+
+            olderSnapshotCombo->setCurrentIndex(olderIndex);
+            newerSnapshotCombo->setCurrentIndex(newerIndex);
+
+            comparisonStatusLabel->setText(
+                "Selected snapshots are ready. Click Compare Snapshots."
+            );
+
+            backupsTabs->setCurrentWidget(comparisonTab);
+
+            statusBar()->showMessage(
+                "Snapshots selected. Ready to compare.",
+                5000
+            );
+        }
+    );
+
+    backupsLayout->addWidget(backupsTabs, 1);
 // ---------------- Restore page ----------------
 
 QWidget *restorePage = new QWidget;
@@ -803,7 +974,7 @@ auto makeScrollablePage = [](QWidget *page) -> QScrollArea * {
 };
 
 pageStack->addWidget(makeScrollablePage(content));
-pageStack->addWidget(makeScrollablePage(backupsPage));
+pageStack->addWidget(backupsPage);
 pageStack->addWidget(makeScrollablePage(restorePage));
 pageStack->addWidget(makeScrollablePage(newBackupPage));
 pageStack->addWidget(makeScrollablePage(settingsPage));
@@ -933,11 +1104,7 @@ windowLayout->addWidget(pageStack, 1);
             this, [this, navigateToPage]() {
         navigateToPage(3);
 
-        if (snapshotNameInput->text().trimmed().isEmpty()) {
-            snapshotNameInput->setText(
-                QDateTime::currentDateTime().toString("'Backup' yyyy-MM-dd HH:mm")
-            );
-        }
+
     });
 
     connect(settingsButton, &QPushButton::clicked,
@@ -1224,6 +1391,90 @@ QLabel#cardTitle {
             border: 1px solid #2869B2;
         }
 
+        QTabWidget::pane {
+            background-color: #FFFFFF;
+            border: 1px solid #E4EAF2;
+            border-radius: 8px;
+            top: -1px;
+        }
+
+        QTabBar::tab {
+            background-color: transparent;
+            color: #718096;
+            border: none;
+            border-bottom: 3px solid transparent;
+            padding: 11px 20px;
+            margin-right: 5px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        QTabBar::tab:selected {
+            color: #2869B2;
+            border-bottom: 3px solid #2869B2;
+        }
+
+        QTabBar::tab:hover:!selected {
+            color: #1F5797;
+            background-color: #EEF3FA;
+        }
+
+        QComboBox {
+            background-color: #FFFFFF;
+            color: #35465D;
+            border: 1px solid #D5DFEB;
+            border-radius: 8px;
+            padding: 8px 12px;
+            min-height: 20px;
+            font-size: 12px;
+        }
+
+        QComboBox:hover {
+            border-color: #A9BDD6;
+        }
+
+        QComboBox:focus {
+            border: 1px solid #2869B2;
+        }
+
+        QComboBox::drop-down {
+            border: none;
+            width: 28px;
+        }
+
+        QComboBox QAbstractItemView {
+            background-color: #FFFFFF;
+            color: #35465D;
+            border: 1px solid #D5DFEB;
+            selection-background-color: #E2EDFA;
+            selection-color: #1F5797;
+            outline: none;
+        }
+        QLabel#snapshotFieldLabel {
+            color: #52647A;
+            font-size: 11px;
+            font-weight: 600;
+        }
+
+        QComboBox#snapshotSelectionCombo {
+            background-color: #F8FAFD;
+            color: #35465D;
+            border: 1px solid #D5DFEB;
+            border-radius: 8px;
+            padding: 9px 14px;
+            font-size: 12px;
+            min-height: 24px;
+        }
+
+        QComboBox#snapshotSelectionCombo:hover {
+            background-color: #FFFFFF;
+            border-color: #A9BDD6;
+        }
+
+        QComboBox#snapshotSelectionCombo:focus {
+            background-color: #FFFFFF;
+            border: 1px solid #2869B2;
+        }
         QProgressBar {
             background-color: #E4EAF2;
             border: none;
@@ -1835,15 +2086,34 @@ void MainWindow::refreshSnapshotHistory()
 
         snapshotListWidget->addItem(item);
 
+        QString shortDateText = dateTime.isValid()
+            ? dateTime.toLocalTime().toString("dd MMM, hh:mm AP")
+            : dateText;
+
         QString comparisonText = QString("%1 - %2")
             .arg(snapshotName)
-            .arg(dateText);
+            .arg(shortDateText);
 
         const qlonglong snapshotId =
             static_cast<qlonglong>(snapshot.id);
 
         olderSnapshotCombo->addItem(comparisonText, snapshotId);
         newerSnapshotCombo->addItem(comparisonText, snapshotId);
+
+        const QString fullSnapshotText =
+            QString("%1 - %2").arg(snapshotName).arg(dateText);
+
+        olderSnapshotCombo->setItemData(
+            olderSnapshotCombo->count() - 1,
+            fullSnapshotText,
+            Qt::ToolTipRole
+        );
+
+        newerSnapshotCombo->setItemData(
+            newerSnapshotCombo->count() - 1,
+            fullSnapshotText,
+            Qt::ToolTipRole
+        );
     }
 
     if (snapshots.size() >= 2) {
@@ -2002,6 +2272,9 @@ void MainWindow::updateVaultLocation()
 
     vaultPathLabel->setText(text);
     vaultPathLabel->setToolTip(path);
+
+    dashboardVaultPathLabel->setText(text);
+    dashboardVaultPathLabel->setToolTip(path);
 
     const bool workersIdle =
         backupThread == nullptr && storageThread == nullptr && comparisonThread == nullptr && restoreThread == nullptr;
