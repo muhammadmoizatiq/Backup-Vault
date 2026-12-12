@@ -39,6 +39,7 @@ private:
     void refreshSnapshotHistory();
     void applySnapshotFilters();
     void showSelectedSnapshotFiles();
+    void deleteSelectedSnapshot();
     void refreshComparisonSnapshots();
     void compareSnapshots();
     void refreshRestoreSnapshots();
@@ -79,6 +80,7 @@ QLabel *backupBytesLabel;
     QListWidget *snapshotListWidget;
     QListWidget *snapshotFilesWidget;
     QPushButton *refreshSnapshotsButton;
+    QPushButton *deleteSnapshotButton;
     QLineEdit *snapshotSearchInput;
     QComboBox *snapshotDateFilter;
     QPushButton *clearSnapshotFiltersButton;
@@ -115,6 +117,7 @@ QPushButton *settingsButton;
     QLabel *restoreStatusLabel;
     QLabel *restoreSummaryLabel;
     QThread *restoreThread;
+    QThread *deleteThread;
 };
 
 }
